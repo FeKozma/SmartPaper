@@ -19,6 +19,9 @@ public class DBImage extends DBManager implements Parcelable {
 
 	public static final String COL_IMAGE = "image";
 	public static final String COL_TAGS = "tags";
+	public static final String COL_FRAME_OFFSET_X = "frame_offset_x";
+	public static final String COL_FRAME_OFFSET_Y = "frame_offset_y";
+	public static final String COL_FRAME_SCALE = "frame_scale";
 	public static final Creator<DBImage> CREATOR = new Creator<>() {
 		@Override
 		public DBImage createFromParcel(Parcel in) {
@@ -33,6 +36,9 @@ public class DBImage extends DBManager implements Parcelable {
 	public static DBImage db = new DBImage();
 	public String image;
 	public String[] tags;
+	public float frameOffsetX = 0.0f;
+	public float frameOffsetY = 0.0f;
+	public float frameScale = 1.0f;
 
 	protected DBImage() {
 	}
@@ -40,11 +46,17 @@ public class DBImage extends DBManager implements Parcelable {
 	private DBImage(String image, String[] tags) {
 		this.image = image;
 		this.tags = tags;
+		this.frameOffsetX = 0.0f;
+		this.frameOffsetY = 0.0f;
+		this.frameScale = 1.0f;
 	}
 
 	protected DBImage(Parcel in) {
 		image = in.readString();
 		tags = in.createStringArray();
+		frameOffsetX = in.readFloat();
+		frameOffsetY = in.readFloat();
+		frameScale = in.readFloat();
 	}
 
 	public List<DBImage> getImages() {
@@ -72,6 +84,21 @@ public class DBImage extends DBManager implements Parcelable {
 					dbImage.tags = tagsString.split(",\\s*"); // split by comma and optional spaces
 				} else {
 					dbImage.tags = new String[0];
+				}
+
+				// Get reframing data
+				int offsetXIndex = cursor.getColumnIndex(COL_FRAME_OFFSET_X);
+				int offsetYIndex = cursor.getColumnIndex(COL_FRAME_OFFSET_Y);
+				int scaleIndex = cursor.getColumnIndex(COL_FRAME_SCALE);
+				
+				if (offsetXIndex != -1) {
+					dbImage.frameOffsetX = cursor.getFloat(offsetXIndex);
+				}
+				if (offsetYIndex != -1) {
+					dbImage.frameOffsetY = cursor.getFloat(offsetYIndex);
+				}
+				if (scaleIndex != -1) {
+					dbImage.frameScale = cursor.getFloat(scaleIndex);
 				}
 
 				images.add(dbImage);
@@ -184,11 +211,44 @@ public class DBImage extends DBManager implements Parcelable {
 					dbImage.tags = new String[0];
 				}
 
+				// Get reframing data
+				int offsetXIndex = cursor.getColumnIndex(COL_FRAME_OFFSET_X);
+				int offsetYIndex = cursor.getColumnIndex(COL_FRAME_OFFSET_Y);
+				int scaleIndex = cursor.getColumnIndex(COL_FRAME_SCALE);
+				
+				if (offsetXIndex != -1) {
+					dbImage.frameOffsetX = cursor.getFloat(offsetXIndex);
+				}
+				if (offsetYIndex != -1) {
+					dbImage.frameOffsetY = cursor.getFloat(offsetYIndex);
+				}
+				if (scaleIndex != -1) {
+					dbImage.frameScale = cursor.getFloat(scaleIndex);
+				}
+
 				cursor.close();
 			}
 		}
 
 		return dbImage; // Returns null if not found
+	}
+
+	public void updateImageFraming(String imageName, float offsetX, float offsetY, float scale) {
+		synchronized (DBManager.DATABASE_NAME) {
+			SQLiteDatabase db = getWritableDatabase();
+
+			ContentValues values = new ContentValues();
+			values.put(COL_FRAME_OFFSET_X, offsetX);
+			values.put(COL_FRAME_OFFSET_Y, offsetY);
+			values.put(COL_FRAME_SCALE, scale);
+
+			db.update(TABLES.IMAGES.name, values, COL_IMAGE + " = ?", new String[]{imageName});
+			db.close();
+		}
+	}
+
+	public void resetImageFraming(String imageName) {
+		updateImageFraming(imageName, 0.0f, 0.0f, 1.0f);
 	}
 
 	@Override
@@ -200,6 +260,9 @@ public class DBImage extends DBManager implements Parcelable {
 	public void writeToParcel(@NonNull Parcel dest, int i) {
 		dest.writeString(image);
 		dest.writeStringArray(tags);
+		dest.writeFloat(frameOffsetX);
+		dest.writeFloat(frameOffsetY);
+		dest.writeFloat(frameScale);
 	}
 
 	public boolean deleteImages(DBImage[] selected) {

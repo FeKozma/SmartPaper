@@ -21,6 +21,7 @@ public class ImageListViewHolder extends RecyclerView.ViewHolder {
 	private final TextView bubbleTagNr;
 	private final View bubbleCat;
 	private final TextView bubbleCatNr;
+	private final ImageView framedIndicator;
 
 	public ImageListViewHolder(@NonNull View itemView) {
 		super(itemView);
@@ -33,6 +34,8 @@ public class ImageListViewHolder extends RecyclerView.ViewHolder {
 		bubbleCat = itemView.findViewById(R.id.image_list_item_nr_categories_bubble);
 		bubbleCatNr = itemView.findViewById(R.id.image_list_item_nr_categories_text);
 		bubbleCat.setVisibility(View.GONE);
+
+		framedIndicator = itemView.findViewById(R.id.image_list_item_framed_indicator);
 	}
 
 	public void setImage(DBImage dbImage) {
@@ -45,6 +48,13 @@ public class ImageListViewHolder extends RecyclerView.ViewHolder {
 		}, () -> {
 			image.setImageResource(R.drawable.ic_launcher_background);
 		});
+
+		// Show indicator if image has been reframed
+		if (dbImage.frameScale != 1.0f || dbImage.frameOffsetX != 0.0f || dbImage.frameOffsetY != 0.0f) {
+			framedIndicator.setVisibility(View.VISIBLE);
+		} else {
+			framedIndicator.setVisibility(View.GONE);
+		}
 	}
 
 	public void setSelected(boolean selected) {

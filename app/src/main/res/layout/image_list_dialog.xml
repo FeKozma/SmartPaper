@@ -106,7 +106,7 @@
             android:layout_alignBottom="@+id/close"
             android:layout_alignParentStart="true"
             android:layout_marginHorizontal="13dp"
-            android:src="@drawable/delete_24dp" />
+            android:src="@drawable/more_vert_24dp" />
 
     </RelativeLayout>
 

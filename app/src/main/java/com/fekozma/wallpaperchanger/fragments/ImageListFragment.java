@@ -12,6 +12,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.PopupMenu;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -157,9 +158,28 @@ public class ImageListFragment extends Fragment {
 
 	private void setupEditButton() {
 		binding.imageListMenuEdit.setOnClickListener(view -> {
-			Bundle bundle = new Bundle();
-			bundle.putParcelableArray(EditTagsFragment.ARG_IMAGES, adapter.getSelected());
-			Navigation.findNavController(view).navigate(R.id.edit_tags, bundle);
+			PopupMenu popupMenu = new PopupMenu(view.getContext(), view);
+			popupMenu.getMenuInflater().inflate(R.menu.edit_menu, popupMenu.getMenu());
+			
+			popupMenu.setOnMenuItemClickListener(item -> {
+				int itemId = item.getItemId();
+				if (itemId == R.id.menu_edit_tags) {
+					Bundle bundle = new Bundle();
+					bundle.putParcelableArray(EditTagsFragment.ARG_IMAGES, adapter.getSelected());
+					Navigation.findNavController(view).navigate(R.id.edit_tags, bundle);
+					return true;
+				} else if (itemId == R.id.menu_edit_image) {
+					// Open reframing for all selected images
+					DBImage[] selected = adapter.getSelected();
+					if (selected.length > 0) {
+						adapter.openReframingForImages(selected, view);
+					}
+					return true;
+				}
+				return false;
+			});
+			
+			popupMenu.show();
 		});
 	}
 

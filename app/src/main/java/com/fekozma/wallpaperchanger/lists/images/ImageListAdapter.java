@@ -124,7 +124,9 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 
 
 	private AlertDialog setImageDialogContent(View view, ImageListDialogBinding binding, int i, AlertDialog dialog) {
-		ImageUtil.getImageFromAppstorage(images.get(i).image).ifPresentOrElse((file) -> {
+		// Load image and apply framing if set
+		DBImage currentImage = images.get(i).image;
+		ImageUtil.getImageFromAppstorage(currentImage).ifPresentOrElse((file) -> {
 			Glide.with(ContextUtil.getContext())
 				.load(file)
 				.centerCrop()
@@ -144,7 +146,10 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 
 			popupMenu.setOnMenuItemClickListener(item -> {
 				int itemId = item.getItemId();
-				if (itemId == R.id.menu_remove_image) {
+				if (itemId == R.id.menu_reframe_image) {
+					showReframingDialog(view, i);
+					return true;
+				} else if (itemId == R.id.menu_remove_image) {
 					DBImage.db.deleteImages(new DBImage[]{images.get(i).image});
 					images.remove(i);
 					notifyItemRemoved(i);
@@ -294,6 +299,247 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 	public void notifyItemAdded(DBImage dbImage) {
 		images.add(0, new ListImageItem(dbImage));
 		notifyItemInserted(0);
+	}
+
+	public void openReframingForImage(DBImage image, View parentView) {
+		// Find the index of this image
+		for (int i = 0; i < images.size(); i++) {
+			if (images.get(i).image.equals(image)) {
+				showReframingDialog(parentView, i);
+				break;
+			}
+		}
+	}
+
+	public void openReframingForImages(DBImage[] imagesToFrame, View parentView) {
+		if (imagesToFrame == null || imagesToFrame.length == 0) {
+			return;
+		}
+		showMultiImageReframingDialog(parentView, imagesToFrame);
+	}
+
+	private void showReframingDialog(View view, int imageIndex) {
+		com.fekozma.wallpaperchanger.databinding.DialogReframeImageBinding reframingBinding = 
+			com.fekozma.wallpaperchanger.databinding.DialogReframeImageBinding.inflate(LayoutInflater.from(view.getContext()));
+
+		AlertDialog reframingDialog = new AlertDialog.Builder(view.getContext())
+			.setView(reframingBinding.getRoot())
+			.create();
+
+		// Hide navigation elements for single image
+		reframingBinding.reframingPrevious.setVisibility(View.GONE);
+		reframingBinding.reframingNext.setVisibility(View.GONE);
+		reframingBinding.reframingCounter.setVisibility(View.GONE);
+		reframingBinding.reframingSave.setText("Save");
+
+		// Load image
+		ImageUtil.getImageFromAppstorage(images.get(imageIndex).image).ifPresent((file) -> {
+			Glide.with(ContextUtil.getContext())
+				.load(file)
+				.into(reframingBinding.reframingImageView);
+		});
+
+		// Set current framing
+		DBImage currentImage = images.get(imageIndex).image;
+		reframingBinding.reframingImageView.post(() -> {
+			reframingBinding.reframingImageView.setFraming(
+				currentImage.frameOffsetX, 
+				currentImage.frameOffsetY, 
+				currentImage.frameScale
+			);
+		});
+
+		// Track current framing values
+		final float[] currentFraming = {currentImage.frameOffsetX, currentImage.frameOffsetY, currentImage.frameScale};
+
+		reframingBinding.reframingImageView.setOnFramingChangeListener((offsetX, offsetY, scale) -> {
+			currentFraming[0] = offsetX;
+			currentFraming[1] = offsetY;
+			currentFraming[2] = scale;
+		});
+
+		// Reset button
+		reframingBinding.reframingReset.setOnClickListener(v -> {
+			reframingBinding.reframingImageView.resetFraming();
+			currentFraming[0] = 0.0f;
+			currentFraming[1] = 0.0f;
+			currentFraming[2] = 1.0f;
+		});
+
+		// Cancel button
+		reframingBinding.reframingCancel.setOnClickListener(v -> {
+			reframingDialog.dismiss();
+		});
+
+		// Save button
+		reframingBinding.reframingSave.setOnClickListener(v -> {
+			DBImage.db.updateImageFraming(
+				images.get(imageIndex).image.image,
+				currentFraming[0],
+				currentFraming[1],
+				currentFraming[2]
+			);
+			images.get(imageIndex).image.frameOffsetX = currentFraming[0];
+			images.get(imageIndex).image.frameOffsetY = currentFraming[1];
+			images.get(imageIndex).image.frameScale = currentFraming[2];
+			
+			// Refresh the image in the grid to show it's been framed
+			notifyItemChanged(imageIndex);
+			
+			reframingDialog.dismiss();
+		});
+
+		reframingDialog.show();
+		reframingDialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+		reframingDialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+	}
+
+	private void showMultiImageReframingDialog(View view, DBImage[] imagesToFrame) {
+		com.fekozma.wallpaperchanger.databinding.DialogReframeImageBinding reframingBinding = 
+			com.fekozma.wallpaperchanger.databinding.DialogReframeImageBinding.inflate(LayoutInflater.from(view.getContext()));
+
+		AlertDialog reframingDialog = new AlertDialog.Builder(view.getContext())
+			.setView(reframingBinding.getRoot())
+			.create();
+
+		final int[] currentImageIndex = {0};
+		final float[][] framingData = new float[imagesToFrame.length][3]; // offsetX, offsetY, scale for each image
+
+		// Initialize framing data from database
+		for (int i = 0; i < imagesToFrame.length; i++) {
+			framingData[i][0] = imagesToFrame[i].frameOffsetX;
+			framingData[i][1] = imagesToFrame[i].frameOffsetY;
+			framingData[i][2] = imagesToFrame[i].frameScale;
+		}
+
+		// Load first image
+		loadImageInReframingDialog(reframingBinding, imagesToFrame[0], framingData[0]);
+
+		// Update counter
+		updateReframingCounter(reframingBinding, currentImageIndex[0], imagesToFrame.length);
+
+		// Update navigation button visibility
+		updateNavigationButtons(reframingBinding, currentImageIndex[0], imagesToFrame.length);
+
+		// Listen for framing changes
+		reframingBinding.reframingImageView.setOnFramingChangeListener((offsetX, offsetY, scale) -> {
+			framingData[currentImageIndex[0]][0] = offsetX;
+			framingData[currentImageIndex[0]][1] = offsetY;
+			framingData[currentImageIndex[0]][2] = scale;
+		});
+
+		// Previous button
+		reframingBinding.reframingPrevious.setOnClickListener(v -> {
+			if (currentImageIndex[0] > 0) {
+				currentImageIndex[0]--;
+				loadImageInReframingDialog(reframingBinding, imagesToFrame[currentImageIndex[0]], framingData[currentImageIndex[0]]);
+				updateReframingCounter(reframingBinding, currentImageIndex[0], imagesToFrame.length);
+				updateNavigationButtons(reframingBinding, currentImageIndex[0], imagesToFrame.length);
+			}
+		});
+
+		// Next button
+		reframingBinding.reframingNext.setOnClickListener(v -> {
+			if (currentImageIndex[0] < imagesToFrame.length - 1) {
+				currentImageIndex[0]++;
+				loadImageInReframingDialog(reframingBinding, imagesToFrame[currentImageIndex[0]], framingData[currentImageIndex[0]]);
+				updateReframingCounter(reframingBinding, currentImageIndex[0], imagesToFrame.length);
+				updateNavigationButtons(reframingBinding, currentImageIndex[0], imagesToFrame.length);
+			}
+		});
+
+		// Reset button
+		reframingBinding.reframingReset.setOnClickListener(v -> {
+			reframingBinding.reframingImageView.resetFraming();
+			framingData[currentImageIndex[0]][0] = 0.0f;
+			framingData[currentImageIndex[0]][1] = 0.0f;
+			framingData[currentImageIndex[0]][2] = 1.0f;
+		});
+
+		// Cancel button
+		reframingBinding.reframingCancel.setOnClickListener(v -> {
+			reframingDialog.dismiss();
+		});
+
+		// Save button
+		reframingBinding.reframingSave.setOnClickListener(v -> {
+			// Save all framing data
+			for (int i = 0; i < imagesToFrame.length; i++) {
+				DBImage.db.updateImageFraming(
+					imagesToFrame[i].image,
+					framingData[i][0],
+					framingData[i][1],
+					framingData[i][2]
+				);
+				imagesToFrame[i].frameOffsetX = framingData[i][0];
+				imagesToFrame[i].frameOffsetY = framingData[i][1];
+				imagesToFrame[i].frameScale = framingData[i][2];
+
+				// Update in the list
+				for (int j = 0; j < images.size(); j++) {
+					if (images.get(j).image.image.equals(imagesToFrame[i].image)) {
+						images.get(j).image.frameOffsetX = framingData[i][0];
+						images.get(j).image.frameOffsetY = framingData[i][1];
+						images.get(j).image.frameScale = framingData[i][2];
+						notifyItemChanged(j);
+						break;
+					}
+				}
+			}
+			
+			reframingDialog.dismiss();
+		});
+
+		reframingDialog.show();
+		reframingDialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+		reframingDialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+	}
+
+	private void loadImageInReframingDialog(com.fekozma.wallpaperchanger.databinding.DialogReframeImageBinding binding, 
+											 DBImage image, float[] framing) {
+		// Load image
+		ImageUtil.getImageFromAppstorage(image).ifPresent((file) -> {
+			Glide.with(ContextUtil.getContext())
+				.load(file)
+				.into(binding.reframingImageView);
+		});
+
+		// Set framing after image loads
+		binding.reframingImageView.post(() -> {
+			binding.reframingImageView.setFraming(framing[0], framing[1], framing[2]);
+		});
+	}
+
+	private void updateReframingCounter(com.fekozma.wallpaperchanger.databinding.DialogReframeImageBinding binding, 
+										int currentIndex, int total) {
+		binding.reframingCounter.setText((currentIndex + 1) + " / " + total);
+	}
+
+	private void updateNavigationButtons(com.fekozma.wallpaperchanger.databinding.DialogReframeImageBinding binding, 
+										 int currentIndex, int total) {
+		// Hide/show navigation based on position
+		binding.reframingPrevious.setEnabled(currentIndex > 0);
+		binding.reframingNext.setEnabled(currentIndex < total - 1);
+		
+		// Update save button text and navigation visibility
+		if (total == 1) {
+			// Single image - hide navigation, simple "Save" button
+			binding.reframingSave.setText("Save");
+			binding.reframingPrevious.setVisibility(View.GONE);
+			binding.reframingNext.setVisibility(View.GONE);
+			binding.reframingCounter.setVisibility(View.GONE);
+		} else {
+			// Multiple images - show navigation and update button text
+			binding.reframingPrevious.setVisibility(View.VISIBLE);
+			binding.reframingNext.setVisibility(View.VISIBLE);
+			binding.reframingCounter.setVisibility(View.VISIBLE);
+			
+			if (currentIndex < total - 1) {
+				binding.reframingSave.setText(R.string.save_and_next);
+			} else {
+				binding.reframingSave.setText("Save All");
+			}
+		}
 	}
 
 	private class ListImageItem {
