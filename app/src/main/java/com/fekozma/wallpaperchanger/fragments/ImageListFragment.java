@@ -9,15 +9,20 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.LayoutInflater;
+import android.view.Menu;
+import android.view.MenuInflater;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.PopupMenu;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.navigation.Navigation;
@@ -27,8 +32,10 @@ import com.fekozma.wallpaperchanger.MainActivity;
 import com.fekozma.wallpaperchanger.R;
 import com.fekozma.wallpaperchanger.database.DBImage;
 import com.fekozma.wallpaperchanger.database.DBLog;
+import com.fekozma.wallpaperchanger.database.ImageCategories;
 import com.fekozma.wallpaperchanger.databinding.ImageListBinding;
 import com.fekozma.wallpaperchanger.lists.images.ImageListAdapter;
+import com.google.android.material.chip.Chip;
 import com.fekozma.wallpaperchanger.util.FirebaseLogUtil;
 import com.fekozma.wallpaperchanger.util.ImageUtil;
 import com.fekozma.wallpaperchanger.util.LocationUtil;
@@ -54,6 +61,12 @@ public class ImageListFragment extends Fragment {
 	private int currentIndex = 1;
 
 	@Override
+	public void onCreate(Bundle savedInstanceState) {
+		super.onCreate(savedInstanceState);
+		setHasOptionsMenu(true);
+	}
+
+	@Override
 	public View onCreateView(
 		@NonNull LayoutInflater inflater, ViewGroup container,
 		Bundle savedInstanceState
@@ -62,6 +75,21 @@ public class ImageListFragment extends Fragment {
 		binding = ImageListBinding.inflate(inflater, container, false);
 		return binding.getRoot();
 
+	}
+
+	@Override
+	public void onCreateOptionsMenu(@NonNull Menu menu, @NonNull MenuInflater inflater) {
+		// Filter menu item is added in menu_main.xml
+		super.onCreateOptionsMenu(menu, inflater);
+	}
+
+	@Override
+	public boolean onOptionsItemSelected(@NonNull MenuItem item) {
+		if (item.getItemId() == R.id.action_filter) {
+			toggleFilterBar();
+			return true;
+		}
+		return super.onOptionsItemSelected(item);
 	}
 
 	public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
@@ -93,6 +121,7 @@ public class ImageListFragment extends Fragment {
 
 
 		setupFabAdd();
+		setupFilterBar();
 		setupSystemBarListerner();
 
 		setupEditButton();
@@ -151,6 +180,14 @@ public class ImageListFragment extends Fragment {
 			binding.imageListEmptyList.setVisibility(View.VISIBLE);
 			binding.imageListIconPhoneContent.setVisibility(View.VISIBLE);
 			binding.imageListIconPhone.setVisibility(View.VISIBLE);
+			
+			// Update text based on filter state
+			if (adapter.hasActiveFilters()) {
+				binding.imageListEmptyList.setText("No images match the current filters.");
+			} else {
+				binding.imageListEmptyList.setText("Start by uploading a photo. Tag it by time, weather or event—and let your phone match your day.");
+			}
+			
 			handler.postDelayed(imageSwitcher, 4000);
 		} else {
 			binding.imageListEmptyList.setVisibility(View.GONE);
@@ -237,6 +274,95 @@ public class ImageListFragment extends Fragment {
 		binding.imageListMenuClose.setOnClickListener(view -> {
 			adapter.clearSelections();
 		});
+	}
+
+	private void toggleFilterBar() {
+		if (binding.filterBar.getVisibility() == View.VISIBLE) {
+			// Slide up and hide
+			binding.filterBar.animate()
+				.translationY(-binding.filterBar.getHeight())
+				.alpha(0f)
+				.setDuration(300)
+				.setInterpolator(new AccelerateDecelerateInterpolator())
+				.withEndAction(() -> {
+					binding.filterBar.setVisibility(View.GONE);
+					binding.filterBar.setTranslationY(0);
+				})
+				.start();
+		} else {
+			// Show and slide down
+			binding.filterBar.setVisibility(View.VISIBLE);
+			binding.filterBar.setAlpha(0f);
+			binding.filterBar.setTranslationY(-binding.filterBar.getHeight());
+			binding.filterBar.animate()
+				.translationY(0)
+				.alpha(1f)
+				.setDuration(300)
+				.setInterpolator(new AccelerateDecelerateInterpolator())
+				.start();
+		}
+	}
+	
+	private void setupFilterBar() {
+		// Setup status filter chips
+		binding.chipAll.setOnCheckedChangeListener((buttonView, isChecked) -> {
+			if (isChecked) {
+				adapter.setStatusFilter(ImageListAdapter.StatusFilter.ALL);
+				setHelpText();
+			}
+		});
+		
+		binding.chipEnabled.setOnCheckedChangeListener((buttonView, isChecked) -> {
+			if (isChecked) {
+				adapter.setStatusFilter(ImageListAdapter.StatusFilter.ENABLED);
+				setHelpText();
+			}
+		});
+		
+		binding.chipDisabled.setOnCheckedChangeListener((buttonView, isChecked) -> {
+			if (isChecked) {
+				adapter.setStatusFilter(ImageListAdapter.StatusFilter.DISABLED);
+				setHelpText();
+			}
+		});
+		
+		binding.chipFramed.setOnCheckedChangeListener((buttonView, isChecked) -> {
+			if (isChecked) {
+				adapter.setStatusFilter(ImageListAdapter.StatusFilter.FRAMED);
+				setHelpText();
+			}
+		});
+		
+		binding.chipUntagged.setOnCheckedChangeListener((buttonView, isChecked) -> {
+			if (isChecked) {
+				adapter.setStatusFilter(ImageListAdapter.StatusFilter.UNTAGGED);
+				setHelpText();
+			}
+		});
+		
+		// Setup category filter chips (using Filter style with checkmarks)
+		for (ImageCategories category : ImageCategories.values()) {
+			Chip chip = new Chip(getContext(), null, com.google.android.material.R.attr.chipStyle);
+			chip.setText(category.getCategory());
+			chip.setCheckable(true);
+			chip.setChecked(false);
+			
+			// Set custom chip colors
+			int colorResId = category.getColor();
+			chip.setChipBackgroundColorResource(colorResId);
+			chip.setTextColor(ContextCompat.getColor(requireContext(), R.color.white));
+			chip.setCheckedIconVisible(true);
+			chip.setCheckedIconTint(android.content.res.ColorStateList.valueOf(
+				ContextCompat.getColor(requireContext(), R.color.white)
+			));
+			
+			chip.setOnCheckedChangeListener((buttonView, isChecked) -> {
+				adapter.toggleCategoryFilter(category);
+				setHelpText();
+			});
+			
+			binding.categoryFilterGroup.addView(chip);
+		}
 	}
 
 	private void setupFabAdd() {

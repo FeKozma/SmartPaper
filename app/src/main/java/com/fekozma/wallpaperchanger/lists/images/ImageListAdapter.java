@@ -27,6 +27,7 @@ import com.fekozma.wallpaperchanger.R;
 import com.fekozma.wallpaperchanger.database.DBImage;
 import com.fekozma.wallpaperchanger.database.DBLocations;
 import com.fekozma.wallpaperchanger.database.ImageCategories;
+import com.fekozma.wallpaperchanger.database.ImageStaticTags;
 import com.fekozma.wallpaperchanger.databinding.ImageListDialogBinding;
 import com.fekozma.wallpaperchanger.lists.tags.TagsListAdapter;
 import com.fekozma.wallpaperchanger.util.ContextUtil;
@@ -35,19 +36,28 @@ import com.fekozma.wallpaperchanger.util.ImageUtil;
 import com.google.android.flexbox.*;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> {
 
-	List<ListImageItem> images;
+	List<ListImageItem> allImages;
+	List<ListImageItem> filteredImages;
 	Consumer<Integer> onSelectionChange;
 	private ImageListDialogBinding ImageListDialogBinding;
+	
+	// Filter states
+	public enum StatusFilter { ALL, ENABLED, DISABLED, FRAMED, UNTAGGED }
+	private StatusFilter currentStatusFilter = StatusFilter.ALL;
+	private Set<ImageCategories> selectedCategories = new HashSet<>();
 
 	public ImageListAdapter(Consumer<Integer> onSelectionChange) {
 		this.onSelectionChange = onSelectionChange;
-		images = DBImage.db.getImages().stream().map(ListImageItem::new).collect(Collectors.toList());
+		allImages = DBImage.db.getImages().stream().map(ListImageItem::new).collect(Collectors.toList());
+		filteredImages = new ArrayList<>(allImages);
 	}
 
 	@NonNull
@@ -58,7 +68,7 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 
 	@Override
 	public void onBindViewHolder(@NonNull ImageListViewHolder holder, int position) {
-		ListImageItem item = images.get(holder.getBindingAdapterPosition());
+		ListImageItem item = filteredImages.get(holder.getBindingAdapterPosition());
 		holder.setImage(item.image);
 		holder.setSelected(item.selected);
 
@@ -112,7 +122,7 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 			.setOnDismissListener(new DialogInterface.OnDismissListener() {
 				@Override
 				public void onDismiss(DialogInterface dialogInterface) {
-					images.get(i).image = DBImage.db.getImageByName(images.get(i).image.image);
+					filteredImages.get(i).image = DBImage.db.getImageByName(filteredImages.get(i).image.image);
 					notifyItemChanged(i);
 					MainActivity.freeNavbar();
 				}
@@ -131,7 +141,7 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 
 	private AlertDialog setImageDialogContent(View view, ImageListDialogBinding binding, int i, AlertDialog dialog) {
 		// Load image and apply framing if set
-		DBImage currentImage = images.get(i).image;
+		DBImage currentImage = filteredImages.get(i).image;
 		
 		// Check if image has custom framing
 		boolean hasCustomFraming = currentImage.frameScale != 1.0f || 
@@ -169,7 +179,7 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 			binding.imageItemDialogImage.setImageResource(R.drawable.ic_launcher_background);
 		});
 
-		TagsListAdapter tagsListAdapter = new TagsListAdapter(new DBImage[]{images.get(i).image}, (FragmentActivity) view.getContext());
+		TagsListAdapter tagsListAdapter = new TagsListAdapter(new DBImage[]{filteredImages.get(i).image}, (FragmentActivity) view.getContext());
 
 		binding.imageItemDialogList.setAdapter(tagsListAdapter);
 
@@ -178,7 +188,7 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 			popupMenu.getMenuInflater().inflate(R.menu.image_dialog_menu, popupMenu.getMenu());
 
 			// Set checkbox state based on current image
-			popupMenu.getMenu().findItem(R.id.menu_toggle_enabled_single).setChecked(images.get(i).image.enabled);
+			popupMenu.getMenu().findItem(R.id.menu_toggle_enabled_single).setChecked(filteredImages.get(i).image.enabled);
 
 			popupMenu.setOnMenuItemClickListener(item -> {
 				int itemId = item.getItemId();
@@ -189,15 +199,26 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 					// Toggle enabled state for this image
 					boolean newState = !item.isChecked();
 					item.setChecked(newState);
-					DBImage.db.setImageEnabled(images.get(i).image.image, newState);
-					images.get(i).image.enabled = newState;
+					DBImage.db.setImageEnabled(filteredImages.get(i).image.image, newState);
+					filteredImages.get(i).image.enabled = newState;
+					// Also update in allImages
+					String imageName = filteredImages.get(i).image.image;
+					for (ListImageItem item2 : allImages) {
+						if (item2.image.image.equals(imageName)) {
+							item2.image.enabled = newState;
+							break;
+						}
+					}
 					notifyItemChanged(i);
 					return true;
 				} else if (itemId == R.id.menu_remove_image) {
-					DBImage.db.deleteImages(new DBImage[]{images.get(i).image});
-					images.remove(i);
+					DBImage.db.deleteImages(new DBImage[]{filteredImages.get(i).image});
+					// Remove from both lists
+					String imageName = filteredImages.get(i).image.image;
+					allImages.removeIf(item2 -> item2.image.image.equals(imageName));
+					filteredImages.remove(i);
 					notifyItemRemoved(i);
-					if (i == images.size()) {
+					if (i == filteredImages.size()) {
 						if (i == 0) {
 							dialog.dismiss();
 						} else {
@@ -209,10 +230,18 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 					}
 					return true;
 				} else if (itemId == R.id.menu_remove_tags) {
-					DBImage.db.deleteTags(new DBImage[]{images.get(i).image});
-					images.get(i).image.tags = new String[0];
+					DBImage.db.deleteTags(new DBImage[]{filteredImages.get(i).image});
+					filteredImages.get(i).image.tags = new String[0];
+					// Also update in allImages
+					String imageName = filteredImages.get(i).image.image;
+					for (ListImageItem item2 : allImages) {
+						if (item2.image.image.equals(imageName)) {
+							item2.image.tags = new String[0];
+							break;
+						}
+					}
 					notifyItemChanged(i);
-					binding.imageItemDialogList.setAdapter(new TagsListAdapter(new DBImage[]{images.get(i).image}, (FragmentActivity) view.getContext()));
+					binding.imageItemDialogList.setAdapter(new TagsListAdapter(new DBImage[]{filteredImages.get(i).image}, (FragmentActivity) view.getContext()));
 					return true;
 				}
 				return false;
@@ -235,10 +264,10 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 
 			@Override
 			public void swipeLeft() {
-				if (i == images.size() - 1) {
+				if (i == filteredImages.size() - 1) {
 					return;
 				}
-				images.get(i).image = DBImage.db.getImageByName(images.get(i).image.image);
+				filteredImages.get(i).image = DBImage.db.getImageByName(filteredImages.get(i).image.image);
 				notifyItemChanged(i);
 				setImageDialogContent(view, binding, i + 1, dialog);
 			}
@@ -248,7 +277,7 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 				if (i == 0) {
 					return;
 				}
-				images.get(i).image = DBImage.db.getImageByName(images.get(i).image.image);
+				filteredImages.get(i).image = DBImage.db.getImageByName(filteredImages.get(i).image.image);
 				notifyItemChanged(i);
 				setImageDialogContent(view, binding, i - 1, dialog);
 			}
@@ -257,14 +286,14 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 			gestureDetector.onTouchEvent(event)
 		);
 
-		if (i == images.size() - 1) {
+		if (i == filteredImages.size() - 1) {
 			binding.next.setVisibility(View.GONE);
 		} else {
 			binding.next.setVisibility(View.VISIBLE);
 			binding.next.setOnClickListener(new View.OnClickListener() {
 				@Override
 				public void onClick(View v) {
-					images.get(i).image = DBImage.db.getImageByName(images.get(i).image.image);
+					filteredImages.get(i).image = DBImage.db.getImageByName(filteredImages.get(i).image.image);
 					notifyItemChanged(i);
 					setImageDialogContent(view, binding, i + 1, dialog);
 				}
@@ -279,7 +308,7 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 			binding.previous.setOnClickListener(new View.OnClickListener() {
 				@Override
 				public void onClick(View v) {
-					images.get(i).image = DBImage.db.getImageByName(images.get(i).image.image);
+					filteredImages.get(i).image = DBImage.db.getImageByName(filteredImages.get(i).image.image);
 					notifyItemChanged(i);
 					setImageDialogContent(view, binding, i - 1, dialog);
 				}
@@ -290,65 +319,218 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 	}
 
 	private int nrSelections() {
-		return (int) images.stream().filter(image -> image.selected).count();
+		return (int) filteredImages.stream().filter(image -> image.selected).count();
 	}
 
 	@Override
 	public int getItemCount() {
-		return images.size();
+		return filteredImages.size();
+	}
+	
+	/**
+	 * Apply filters to the image list
+	 */
+	public void applyFilters() {
+		filteredImages.clear();
+		
+		for (ListImageItem item : allImages) {
+			if (matchesFilters(item.image)) {
+				filteredImages.add(item);
+			}
+		}
+		
+		notifyDataSetChanged();
+	}
+	
+	/**
+	 * Check if an image matches current filters
+	 */
+	private boolean matchesFilters(DBImage image) {
+		// Status filter
+		switch (currentStatusFilter) {
+			case ENABLED:
+				if (!image.enabled) return false;
+				break;
+			case DISABLED:
+				if (image.enabled) return false;
+				break;
+			case FRAMED:
+				boolean hasCustomFraming = image.frameScale != 1.0f || 
+										   image.frameOffsetX != 0.0f || 
+										   image.frameOffsetY != 0.0f;
+				if (!hasCustomFraming) return false;
+				break;
+			case UNTAGGED:
+				if (image.tags.length > 0) return false;
+				break;
+			case ALL:
+			default:
+				// No status filtering
+				break;
+		}
+		
+		// Category filter - image must have at least one tag from ANY selected category
+		if (!selectedCategories.isEmpty()) {
+			boolean matchesAnyCategory = false;
+			
+			for (ImageCategories category : selectedCategories) {
+				List<ImageStaticTags> selections = ImageCategories.getSelections(category, image);
+				int locationCount = DBLocations.db.getLocationByImageName(image.image).size();
+				
+				if (!selections.isEmpty() || (category == ImageCategories.LOCATION && locationCount > 0)) {
+					matchesAnyCategory = true;
+					break;
+				}
+			}
+			
+			if (!matchesAnyCategory) {
+				return false;
+			}
+		}
+		
+		return true;
+	}
+	
+	/**
+	 * Set status filter
+	 */
+	public void setStatusFilter(StatusFilter filter) {
+		this.currentStatusFilter = filter;
+		applyFilters();
+	}
+	
+	/**
+	 * Toggle category filter
+	 */
+	public void toggleCategoryFilter(ImageCategories category) {
+		if (selectedCategories.contains(category)) {
+			selectedCategories.remove(category);
+		} else {
+			selectedCategories.add(category);
+		}
+		applyFilters();
+	}
+	
+	/**
+	 * Clear all category filters
+	 */
+	public void clearCategoryFilters() {
+		selectedCategories.clear();
+		applyFilters();
+	}
+	
+	/**
+	 * Check if a category is currently selected
+	 */
+	public boolean isCategorySelected(ImageCategories category) {
+		return selectedCategories.contains(category);
+	}
+	
+	/**
+	 * Get count of images matching filters
+	 */
+	public int getFilteredCount() {
+		return filteredImages.size();
+	}
+	
+	/**
+	 * Check if any filters are active
+	 */
+	public boolean hasActiveFilters() {
+		return currentStatusFilter != StatusFilter.ALL || !selectedCategories.isEmpty();
 	}
 
 	public DBImage[] getSelected() {
-		return images.stream().filter(image -> image.selected).map(image -> image.image).toArray(DBImage[]::new);
+		return filteredImages.stream().filter(image -> image.selected).map(image -> image.image).toArray(DBImage[]::new);
 	}
 
 	public void notifySelectedRemovedImage() {
-
 		List<DBImage> selections = List.of(getSelected());
-		List<ListImageItem> copyImages = new ArrayList<>(this.images);
-		for (int i = copyImages.size() - 1; i >= 0; i--) {
-			if (selections.contains(copyImages.get(i).image)) {
-				this.images.remove(i);
+		
+		// Remove from allImages
+		List<ListImageItem> copyAllImages = new ArrayList<>(this.allImages);
+		for (int i = copyAllImages.size() - 1; i >= 0; i--) {
+			if (selections.contains(copyAllImages.get(i).image)) {
+				this.allImages.remove(i);
+			}
+		}
+		
+		// Remove from filteredImages
+		List<ListImageItem> copyFiltered = new ArrayList<>(this.filteredImages);
+		for (int i = copyFiltered.size() - 1; i >= 0; i--) {
+			if (selections.contains(copyFiltered.get(i).image)) {
+				this.filteredImages.remove(i);
 				notifyItemRemoved(i);
 			}
 		}
+		
 		onSelectionChange.accept(0);
 	}
 
 	public void notifySelectedRemovedTags() {
 		List<DBImage> selections = List.of(getSelected());
-		List<ListImageItem> copyImages = new ArrayList<>(this.images);
-		for (int i = copyImages.size() - 1; i >= 0; i--) {
-			if (selections.contains(copyImages.get(i).image)) {
-				this.images.get(i).selected = false;
-				this.images.get(i).image.tags = new String[0];
+		
+		// Update in allImages
+		for (ListImageItem item : allImages) {
+			if (selections.contains(item.image)) {
+				item.selected = false;
+				item.image.tags = new String[0];
+			}
+		}
+		
+		// Update in filteredImages
+		List<ListImageItem> copyFiltered = new ArrayList<>(this.filteredImages);
+		for (int i = copyFiltered.size() - 1; i >= 0; i--) {
+			if (selections.contains(copyFiltered.get(i).image)) {
+				this.filteredImages.get(i).selected = false;
+				this.filteredImages.get(i).image.tags = new String[0];
 				notifyItemChanged(i);
 			}
 		}
+		
 		onSelectionChange.accept(0);
+		
+		// Reapply filters in case untagged filter is active
+		applyFilters();
 	}
 
 	public void clearSelections() {
 		List<DBImage> selections = List.of(getSelected());
-		List<ListImageItem> copyImages = new ArrayList<>(this.images);
-		for (int i = copyImages.size() - 1; i >= 0; i--) {
-			if (selections.contains(copyImages.get(i).image)) {
-				this.images.get(i).selected = false;
+		
+		// Clear in allImages
+		for (ListImageItem item : allImages) {
+			if (selections.contains(item.image)) {
+				item.selected = false;
+			}
+		}
+		
+		// Clear in filteredImages
+		List<ListImageItem> copyFiltered = new ArrayList<>(this.filteredImages);
+		for (int i = copyFiltered.size() - 1; i >= 0; i--) {
+			if (selections.contains(copyFiltered.get(i).image)) {
+				this.filteredImages.get(i).selected = false;
 				notifyItemChanged(i);
 			}
 		}
+		
 		onSelectionChange.accept(0);
 	}
 
 	public void notifyItemAdded(DBImage dbImage) {
-		images.add(0, new ListImageItem(dbImage));
-		notifyItemInserted(0);
+		ListImageItem newItem = new ListImageItem(dbImage);
+		allImages.add(0, newItem);
+		
+		// Check if it matches current filters
+		if (matchesFilters(dbImage)) {
+			filteredImages.add(0, newItem);
+			notifyItemInserted(0);
+		}
 	}
 
 	public void openReframingForImage(DBImage image, View parentView) {
-		// Find the index of this image
-		for (int i = 0; i < images.size(); i++) {
-			if (images.get(i).image.equals(image)) {
+		// Find the index of this image in filteredImages
+		for (int i = 0; i < filteredImages.size(); i++) {
+			if (filteredImages.get(i).image.equals(image)) {
 				showReframingDialog(parentView, i);
 				break;
 			}
@@ -381,14 +563,14 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 		reframingBinding.reframingSave.setText("Save");
 
 		// Load image
-		ImageUtil.getImageFromAppstorage(images.get(imageIndex).image).ifPresent((file) -> {
+		ImageUtil.getImageFromAppstorage(filteredImages.get(imageIndex).image).ifPresent((file) -> {
 			Glide.with(ContextUtil.getContext())
 				.load(file)
 				.into(reframingBinding.reframingImageView);
 		});
 
 		// Set current framing
-		DBImage currentImage = images.get(imageIndex).image;
+		DBImage currentImage = filteredImages.get(imageIndex).image;
 		reframingBinding.reframingImageView.post(() -> {
 			reframingBinding.reframingImageView.setFraming(
 				currentImage.frameOffsetX, 
@@ -422,14 +604,26 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 		// Save button
 		reframingBinding.reframingSave.setOnClickListener(v -> {
 			DBImage.db.updateImageFraming(
-				images.get(imageIndex).image.image,
+				filteredImages.get(imageIndex).image.image,
 				currentFraming[0],
 				currentFraming[1],
 				currentFraming[2]
 			);
-			images.get(imageIndex).image.frameOffsetX = currentFraming[0];
-			images.get(imageIndex).image.frameOffsetY = currentFraming[1];
-			images.get(imageIndex).image.frameScale = currentFraming[2];
+			
+			// Update in both lists
+			String imageName = filteredImages.get(imageIndex).image.image;
+			filteredImages.get(imageIndex).image.frameOffsetX = currentFraming[0];
+			filteredImages.get(imageIndex).image.frameOffsetY = currentFraming[1];
+			filteredImages.get(imageIndex).image.frameScale = currentFraming[2];
+			
+			for (ListImageItem item : allImages) {
+				if (item.image.image.equals(imageName)) {
+					item.image.frameOffsetX = currentFraming[0];
+					item.image.frameOffsetY = currentFraming[1];
+					item.image.frameScale = currentFraming[2];
+					break;
+				}
+			}
 			
 			// Refresh the image in the grid to show it's been framed
 			notifyItemChanged(imageIndex);
@@ -528,12 +722,21 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 				imagesToFrame[i].frameOffsetY = framingData[i][1];
 				imagesToFrame[i].frameScale = framingData[i][2];
 
-				// Update in the list
-				for (int j = 0; j < images.size(); j++) {
-					if (images.get(j).image.image.equals(imagesToFrame[i].image)) {
-						images.get(j).image.frameOffsetX = framingData[i][0];
-						images.get(j).image.frameOffsetY = framingData[i][1];
-						images.get(j).image.frameScale = framingData[i][2];
+				// Update in both lists
+				for (ListImageItem item : allImages) {
+					if (item.image.image.equals(imagesToFrame[i].image)) {
+						item.image.frameOffsetX = framingData[i][0];
+						item.image.frameOffsetY = framingData[i][1];
+						item.image.frameScale = framingData[i][2];
+						break;
+					}
+				}
+				
+				for (int j = 0; j < filteredImages.size(); j++) {
+					if (filteredImages.get(j).image.image.equals(imagesToFrame[i].image)) {
+						filteredImages.get(j).image.frameOffsetX = framingData[i][0];
+						filteredImages.get(j).image.frameOffsetY = framingData[i][1];
+						filteredImages.get(j).image.frameScale = framingData[i][2];
 						notifyItemChanged(j);
 						break;
 					}
@@ -596,7 +799,7 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 	}
 
 	private void refreshDialogImage(ImageListDialogBinding binding, int imageIndex) {
-		DBImage currentImage = images.get(imageIndex).image;
+		DBImage currentImage = filteredImages.get(imageIndex).image;
 		
 		// Check if image has custom framing
 		boolean hasCustomFraming = currentImage.frameScale != 1.0f || 

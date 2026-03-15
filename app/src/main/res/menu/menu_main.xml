@@ -3,6 +3,12 @@
     xmlns:tools="http://schemas.android.com/tools"
     tools:context="com.fekozma.wallpaperchanger.MainActivity">
     <item
+        android:id="@+id/action_filter"
+        android:orderInCategory="85"
+        android:title="Filter"
+        android:icon="@drawable/filter_list_24dp"
+        app:showAsAction="ifRoom" />
+    <item
         android:id="@+id/action_reload"
         android:orderInCategory="90"
         android:title="@string/action_reload"
