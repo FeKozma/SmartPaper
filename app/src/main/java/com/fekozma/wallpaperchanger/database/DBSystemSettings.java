@@ -27,12 +27,30 @@ public class DBSystemSettings extends DBManager {
 		}
 	}
 
+	public void setSystemSetting(String name, String value) {
+		synchronized (DBManager.DATABASE_NAME) {
+
+			SQLiteDatabase db = getWritableDatabase();
+			ContentValues values = new ContentValues(2);
+			values.put(COL_NAME, name);
+			values.put(COL_VALUE, value);
+
+			db.replace(TABLES.SYSTEM_SETTINGS.name, null, values);
+
+			db.close();
+		}
+	}
+
 	public Integer getIntValue(String name) {
 		String value = getValue(name);
 		if (value == null) {
 			return null;
 		}
 		return Integer.parseInt(value);
+	}
+
+	public String getStringValue(String name) {
+		return getValue(name);
 	}
 
 	private String getValue(String name) {

@@ -2,8 +2,11 @@ package com.fekozma.wallpaperchanger.lists.images;
 
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.view.GestureDetector;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -12,10 +15,13 @@ import android.widget.ImageView;
 import android.widget.PopupMenu;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.request.target.CustomTarget;
+import com.bumptech.glide.request.transition.Transition;
 import com.fekozma.wallpaperchanger.MainActivity;
 import com.fekozma.wallpaperchanger.R;
 import com.fekozma.wallpaperchanger.database.DBImage;
@@ -126,15 +132,42 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 	private AlertDialog setImageDialogContent(View view, ImageListDialogBinding binding, int i, AlertDialog dialog) {
 		// Load image and apply framing if set
 		DBImage currentImage = images.get(i).image;
+		
+		// Check if image has custom framing
+		boolean hasCustomFraming = currentImage.frameScale != 1.0f || 
+								   currentImage.frameOffsetX != 0.0f || 
+								   currentImage.frameOffsetY != 0.0f;
+		
 		ImageUtil.getImageFromAppstorage(currentImage).ifPresentOrElse((file) -> {
-			Glide.with(ContextUtil.getContext())
-				.load(file)
-				.centerCrop()
-				.into(binding.imageItemDialogImage);
+			if (hasCustomFraming) {
+				// Load with custom framing applied
+				binding.imageItemDialogImage.setScaleType(ImageView.ScaleType.MATRIX);
+				
+				Glide.with(ContextUtil.getContext())
+					.asBitmap()
+					.load(file)
+					.into(new CustomTarget<Bitmap>() {
+						@Override
+						public void onResourceReady(@NonNull Bitmap resource, @Nullable Transition<? super Bitmap> transition) {
+							applyFramingToDialogImage(binding.imageItemDialogImage, resource, currentImage);
+						}
+
+						@Override
+						public void onLoadCleared(@Nullable Drawable placeholder) {
+							binding.imageItemDialogImage.setImageDrawable(placeholder);
+						}
+					});
+			} else {
+				// Use standard centerCrop for non-framed images
+				binding.imageItemDialogImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+				Glide.with(ContextUtil.getContext())
+					.load(file)
+					.into(binding.imageItemDialogImage);
+			}
 		}, () -> {
+			binding.imageItemDialogImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
 			binding.imageItemDialogImage.setImageResource(R.drawable.ic_launcher_background);
 		});
-		binding.imageItemDialogImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
 
 		TagsListAdapter tagsListAdapter = new TagsListAdapter(new DBImage[]{images.get(i).image}, (FragmentActivity) view.getContext());
 
@@ -144,10 +177,21 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 			PopupMenu popupMenu = new PopupMenu(view1.getContext(), view1);
 			popupMenu.getMenuInflater().inflate(R.menu.image_dialog_menu, popupMenu.getMenu());
 
+			// Set checkbox state based on current image
+			popupMenu.getMenu().findItem(R.id.menu_toggle_enabled_single).setChecked(images.get(i).image.enabled);
+
 			popupMenu.setOnMenuItemClickListener(item -> {
 				int itemId = item.getItemId();
 				if (itemId == R.id.menu_reframe_image) {
-					showReframingDialog(view, i);
+					showReframingDialog(view, i, binding, dialog);
+					return true;
+				} else if (itemId == R.id.menu_toggle_enabled_single) {
+					// Toggle enabled state for this image
+					boolean newState = !item.isChecked();
+					item.setChecked(newState);
+					DBImage.db.setImageEnabled(images.get(i).image.image, newState);
+					images.get(i).image.enabled = newState;
+					notifyItemChanged(i);
 					return true;
 				} else if (itemId == R.id.menu_remove_image) {
 					DBImage.db.deleteImages(new DBImage[]{images.get(i).image});
@@ -319,6 +363,10 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 	}
 
 	private void showReframingDialog(View view, int imageIndex) {
+		showReframingDialog(view, imageIndex, null, null);
+	}
+
+	private void showReframingDialog(View view, int imageIndex, ImageListDialogBinding parentDialogBinding, AlertDialog parentDialog) {
 		com.fekozma.wallpaperchanger.databinding.DialogReframeImageBinding reframingBinding = 
 			com.fekozma.wallpaperchanger.databinding.DialogReframeImageBinding.inflate(LayoutInflater.from(view.getContext()));
 
@@ -385,6 +433,11 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 			
 			// Refresh the image in the grid to show it's been framed
 			notifyItemChanged(imageIndex);
+			
+			// If this was opened from the image detail dialog, refresh it too
+			if (parentDialogBinding != null) {
+				refreshDialogImage(parentDialogBinding, imageIndex);
+			}
 			
 			reframingDialog.dismiss();
 		});
@@ -540,6 +593,87 @@ public class ImageListAdapter extends RecyclerView.Adapter<ImageListViewHolder> 
 				binding.reframingSave.setText("Save All");
 			}
 		}
+	}
+
+	private void refreshDialogImage(ImageListDialogBinding binding, int imageIndex) {
+		DBImage currentImage = images.get(imageIndex).image;
+		
+		// Check if image has custom framing
+		boolean hasCustomFraming = currentImage.frameScale != 1.0f || 
+								   currentImage.frameOffsetX != 0.0f || 
+								   currentImage.frameOffsetY != 0.0f;
+		
+		ImageUtil.getImageFromAppstorage(currentImage).ifPresent((file) -> {
+			if (hasCustomFraming) {
+				// Load with custom framing applied
+				binding.imageItemDialogImage.setScaleType(ImageView.ScaleType.MATRIX);
+				
+				Glide.with(ContextUtil.getContext())
+					.asBitmap()
+					.load(file)
+					.into(new CustomTarget<Bitmap>() {
+						@Override
+						public void onResourceReady(@NonNull Bitmap resource, @Nullable Transition<? super Bitmap> transition) {
+							applyFramingToDialogImage(binding.imageItemDialogImage, resource, currentImage);
+						}
+
+						@Override
+						public void onLoadCleared(@Nullable Drawable placeholder) {
+							binding.imageItemDialogImage.setImageDrawable(placeholder);
+						}
+					});
+			} else {
+				// Use standard centerCrop for non-framed images
+				binding.imageItemDialogImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+				Glide.with(ContextUtil.getContext())
+					.load(file)
+					.into(binding.imageItemDialogImage);
+			}
+		});
+	}
+
+	private void applyFramingToDialogImage(ImageView imageView, Bitmap bitmap, DBImage dbImage) {
+		imageView.setImageBitmap(bitmap);
+		
+		// Wait for the view to be laid out
+		imageView.post(() -> {
+			int viewWidth = imageView.getWidth();
+			int viewHeight = imageView.getHeight();
+			
+			if (viewWidth == 0 || viewHeight == 0) {
+				return;
+			}
+			
+			int imageWidth = bitmap.getWidth();
+			int imageHeight = bitmap.getHeight();
+			
+			Matrix matrix = new Matrix();
+			
+			// Calculate base scaling to fill the view (like centerCrop)
+			float scaleX = (float) viewWidth / imageWidth;
+			float scaleY = (float) viewHeight / imageHeight;
+			float baseScale = Math.max(scaleX, scaleY);
+			
+			// Apply base scale
+			matrix.postScale(baseScale, baseScale);
+			
+			// Center the image
+			float scaledWidth = imageWidth * baseScale;
+			float scaledHeight = imageHeight * baseScale;
+			float dx = (viewWidth - scaledWidth) / 2f;
+			float dy = (viewHeight - scaledHeight) / 2f;
+			matrix.postTranslate(dx, dy);
+			
+			// Apply user's custom transformations
+			float userScale = dbImage.frameScale;
+			float userTranslateX = dbImage.frameOffsetX * viewWidth;
+			float userTranslateY = dbImage.frameOffsetY * viewHeight;
+			
+			matrix.postScale(userScale, userScale, viewWidth / 2f, viewHeight / 2f);
+			matrix.postTranslate(userTranslateX, userTranslateY);
+			
+			imageView.setImageMatrix(matrix);
+		});
 	}
 
 	private class ListImageItem {

@@ -22,6 +22,7 @@ public class DBImage extends DBManager implements Parcelable {
 	public static final String COL_FRAME_OFFSET_X = "frame_offset_x";
 	public static final String COL_FRAME_OFFSET_Y = "frame_offset_y";
 	public static final String COL_FRAME_SCALE = "frame_scale";
+	public static final String COL_ENABLED = "enabled";
 	public static final Creator<DBImage> CREATOR = new Creator<>() {
 		@Override
 		public DBImage createFromParcel(Parcel in) {
@@ -39,6 +40,7 @@ public class DBImage extends DBManager implements Parcelable {
 	public float frameOffsetX = 0.0f;
 	public float frameOffsetY = 0.0f;
 	public float frameScale = 1.0f;
+	public boolean enabled = true;
 
 	protected DBImage() {
 	}
@@ -49,6 +51,7 @@ public class DBImage extends DBManager implements Parcelable {
 		this.frameOffsetX = 0.0f;
 		this.frameOffsetY = 0.0f;
 		this.frameScale = 1.0f;
+		this.enabled = true;
 	}
 
 	protected DBImage(Parcel in) {
@@ -57,6 +60,7 @@ public class DBImage extends DBManager implements Parcelable {
 		frameOffsetX = in.readFloat();
 		frameOffsetY = in.readFloat();
 		frameScale = in.readFloat();
+		enabled = in.readByte() != 0;
 	}
 
 	public List<DBImage> getImages() {
@@ -99,6 +103,12 @@ public class DBImage extends DBManager implements Parcelable {
 				}
 				if (scaleIndex != -1) {
 					dbImage.frameScale = cursor.getFloat(scaleIndex);
+				}
+
+				// Get enabled status
+				int enabledIndex = cursor.getColumnIndex(COL_ENABLED);
+				if (enabledIndex != -1) {
+					dbImage.enabled = cursor.getInt(enabledIndex) == 1;
 				}
 
 				images.add(dbImage);
@@ -226,6 +236,12 @@ public class DBImage extends DBManager implements Parcelable {
 					dbImage.frameScale = cursor.getFloat(scaleIndex);
 				}
 
+				// Get enabled status
+				int enabledIndex = cursor.getColumnIndex(COL_ENABLED);
+				if (enabledIndex != -1) {
+					dbImage.enabled = cursor.getInt(enabledIndex) == 1;
+				}
+
 				cursor.close();
 			}
 		}
@@ -263,6 +279,7 @@ public class DBImage extends DBManager implements Parcelable {
 		dest.writeFloat(frameOffsetX);
 		dest.writeFloat(frameOffsetY);
 		dest.writeFloat(frameScale);
+		dest.writeByte((byte) (enabled ? 1 : 0));
 	}
 
 	public boolean deleteImages(DBImage[] selected) {
@@ -341,5 +358,114 @@ public class DBImage extends DBManager implements Parcelable {
 
 	public long getImagesCount() {
 		return DatabaseUtils.queryNumEntries(db.getReadableDatabase(), TABLES.IMAGES.name);
+	}
+
+	/**
+	 * Migrates legacy visible-name tags to internal-name format.
+	 * This handles databases imported from v4 that used visible names like "midday", "clear sky"
+	 * instead of internal names like "TIME_MIDDAY", "WEATHER_CLEAR".
+	 */
+	public void migrateLegacyTags() {
+		synchronized (DBManager.DATABASE_NAME) {
+			List<DBImage> allImages = getImages();
+			int migratedCount = 0;
+			int totalTagsConverted = 0;
+
+			for (DBImage image : allImages) {
+				boolean needsUpdate = false;
+				String[] newTags = new String[image.tags.length];
+
+				for (int i = 0; i < image.tags.length; i++) {
+					String originalTag = image.tags[i];
+					String convertedTag = convertVisibleTagToInternalTag(originalTag);
+
+					if (!convertedTag.equals(originalTag)) {
+						needsUpdate = true;
+						totalTagsConverted++;
+						DBLog.db.addLog(DBLog.LEVELS.DEBUG, "Migrating tag '" + originalTag + "' → '" + convertedTag + "' for image: " + image.image);
+					}
+
+					newTags[i] = convertedTag;
+				}
+
+				if (needsUpdate) {
+					upsertImage(image.image, newTags);
+					migratedCount++;
+				}
+			}
+
+			if (migratedCount > 0) {
+				DBLog.db.addLog(DBLog.LEVELS.INFO, "Tag migration completed: " + migratedCount + " images updated, " + totalTagsConverted + " tags converted");
+			}
+		}
+	}
+
+	/**
+	 * Converts a visible tag name to its internal format.
+	 * If the tag is already in internal format or can't be matched, returns it unchanged.
+	 */
+	private String convertVisibleTagToInternalTag(String visibleTag) {
+		// Try all categories to find a match
+		for (ImageCategories category : ImageCategories.values()) {
+			List<String> internalNames = category.getTagsInternalName();
+			List<String> visibleNames = category.getTagsPresentationName();
+
+			// Check for case-insensitive match on visible names
+			for (int i = 0; i < visibleNames.size(); i++) {
+				if (visibleNames.get(i).equalsIgnoreCase(visibleTag)) {
+					// Found a match, return the internal name
+					return internalNames.get(i);
+				}
+			}
+		}
+
+		// No match found or already in internal format, return as-is
+		return visibleTag;
+	}
+
+	public void setImageEnabled(String imageName, boolean enabled) {
+		synchronized (DBManager.DATABASE_NAME) {
+			SQLiteDatabase db = getWritableDatabase();
+
+			ContentValues values = new ContentValues();
+			values.put(COL_ENABLED, enabled ? 1 : 0);
+
+			db.update(TABLES.IMAGES.name, values, COL_IMAGE + " = ?", new String[]{imageName});
+			db.close();
+		}
+	}
+
+	public void setImagesEnabled(DBImage[] images, boolean enabled) {
+		synchronized (DBManager.DATABASE_NAME) {
+			SQLiteDatabase db = getWritableDatabase();
+			db.beginTransaction();
+			try {
+				ContentValues values = new ContentValues();
+				values.put(COL_ENABLED, enabled ? 1 : 0);
+
+				for (DBImage image : images) {
+					db.update(TABLES.IMAGES.name, values, COL_IMAGE + " = ?", new String[]{image.image});
+				}
+				db.setTransactionSuccessful();
+			} finally {
+				db.endTransaction();
+				db.close();
+			}
+		}
+	}
+
+	public List<DBImage> getEnabledImages() {
+		synchronized (DBManager.DATABASE_NAME) {
+			Cursor cursor = getReadableDatabase().query(
+				TABLES.IMAGES.name, 
+				TABLES.IMAGES.getColumns(), 
+				COL_ENABLED + " = ?", 
+				new String[]{"1"}, 
+				null, 
+				null, 
+				DBImage.COL_IMAGE + " DESC"
+			);
+			return getImages(cursor);
+		}
 	}
 }

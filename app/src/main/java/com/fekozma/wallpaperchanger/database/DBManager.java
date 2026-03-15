@@ -13,7 +13,7 @@ import java.util.stream.Collectors;
 public class DBManager extends SQLiteOpenHelper {
 
 	// If you change the database schema, you must increment the database version.
-	public static final int DATABASE_VERSION = 5;
+	public static final int DATABASE_VERSION = 6;
 	public static final String DATABASE_NAME = "wallpaperchanger.db";
 	public static final String DB_VERSION_KEY = "db_version";
 	private static DBManager dbManager;
@@ -53,6 +53,10 @@ public class DBManager extends SQLiteOpenHelper {
 			db.execSQL("ALTER TABLE " + TABLES.IMAGES.name + " ADD COLUMN " + DBImage.COL_FRAME_OFFSET_X + " REAL DEFAULT 0.0");
 			db.execSQL("ALTER TABLE " + TABLES.IMAGES.name + " ADD COLUMN " + DBImage.COL_FRAME_OFFSET_Y + " REAL DEFAULT 0.0");
 			db.execSQL("ALTER TABLE " + TABLES.IMAGES.name + " ADD COLUMN " + DBImage.COL_FRAME_SCALE + " REAL DEFAULT 1.0");
+		}
+		if (oldVersion < 6) {
+			// Upgrade from version 5 to 6 - Add enabled/disabled column
+			db.execSQL("ALTER TABLE " + TABLES.IMAGES.name + " ADD COLUMN " + DBImage.COL_ENABLED + " INTEGER DEFAULT 1");
 		}
 	}
 
@@ -121,7 +125,8 @@ public class DBManager extends SQLiteOpenHelper {
 			DBImage.COL_TAGS, "TEXT",
 			DBImage.COL_FRAME_OFFSET_X, "REAL DEFAULT 0.0",
 			DBImage.COL_FRAME_OFFSET_Y, "REAL DEFAULT 0.0",
-			DBImage.COL_FRAME_SCALE, "REAL DEFAULT 1.0"
+			DBImage.COL_FRAME_SCALE, "REAL DEFAULT 1.0",
+			DBImage.COL_ENABLED, "INTEGER DEFAULT 1"
 		)),
 		SYSTEM_SETTINGS("SystemSettings", Map.of(DBSystemSettings.COL_NAME, "TEXT PRIMARY KEY", DBSystemSettings.COL_VALUE, "TEXT")),
 		LOCATIONS("Locations", Map.of(DBLocations.COL_IMAGE, "varchar(100)", DBLocations.COL_ADDRESS, "TEXT", DBLocations.COL_LAT, "TEXT", DBLocations.COL_LON, "TEXT")),

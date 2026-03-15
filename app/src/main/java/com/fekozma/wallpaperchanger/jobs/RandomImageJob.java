@@ -62,10 +62,10 @@ public class RandomImageJob extends ListenableWorker {
 					categories.sort(Comparator.comparingInt(ImageCategories::getStartingPos));
 					if (categories.stream().anyMatch(ImageCategories::needsGps)) {
 						LocationUtil.getCurrentLocation((location) -> {
-							continueWork(categories, DBImage.db.getImages(), location, completer);
+							continueWork(categories, DBImage.db.getEnabledImages(), location, completer);
 						});
 					} else {
-						continueWork(categories, DBImage.db.getImages(), null, completer);
+						continueWork(categories, DBImage.db.getEnabledImages(), null, completer);
 					}
 
 				} catch (Exception e) {

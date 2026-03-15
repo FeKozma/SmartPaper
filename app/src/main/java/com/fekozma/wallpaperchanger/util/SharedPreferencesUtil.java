@@ -84,6 +84,7 @@ public class SharedPreferencesUtil {
 
 	public enum KEYS {
 		ONLY_LOCKSCREEN("onlylockscreen", true),
+		HIDE_IMAGE_THUMBNAILS("hide_image_thumbnails", false),
 		LOCATION_LAT("location_lat", null),
 		LOCATION_LONG("location_long", null),
 		WEATHER_CATEGORY("weather_category", null),

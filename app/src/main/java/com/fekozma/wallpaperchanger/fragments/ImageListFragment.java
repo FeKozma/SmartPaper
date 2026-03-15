@@ -106,6 +106,10 @@ public class ImageListFragment extends Fragment {
 		super.onStart();
 		binding.imageListIconPhoneContent.setAlpha(1f);
 		setHelpText();
+		// Refresh the adapter to reflect any setting changes (e.g., hide images toggle)
+		if (adapter != null) {
+			adapter.notifyDataSetChanged();
+		}
 	}
 
 	@Override
@@ -161,6 +165,11 @@ public class ImageListFragment extends Fragment {
 			PopupMenu popupMenu = new PopupMenu(view.getContext(), view);
 			popupMenu.getMenuInflater().inflate(R.menu.edit_menu, popupMenu.getMenu());
 			
+			// Set checkbox state based on selected images
+			DBImage[] selected = adapter.getSelected();
+			boolean allEnabled = selected.length > 0 && java.util.Arrays.stream(selected).allMatch(img -> img.enabled);
+			popupMenu.getMenu().findItem(R.id.menu_toggle_enabled).setChecked(allEnabled);
+			
 			popupMenu.setOnMenuItemClickListener(item -> {
 				int itemId = item.getItemId();
 				if (itemId == R.id.menu_edit_tags) {
@@ -170,9 +179,24 @@ public class ImageListFragment extends Fragment {
 					return true;
 				} else if (itemId == R.id.menu_edit_image) {
 					// Open reframing for all selected images
-					DBImage[] selected = adapter.getSelected();
-					if (selected.length > 0) {
-						adapter.openReframingForImages(selected, view);
+					DBImage[] sel = adapter.getSelected();
+					if (sel.length > 0) {
+						adapter.openReframingForImages(sel, view);
+					}
+					return true;
+				} else if (itemId == R.id.menu_toggle_enabled) {
+					// Toggle enabled state for selected images
+					DBImage[] sel = adapter.getSelected();
+					if (sel.length > 0) {
+						boolean newState = !item.isChecked();
+						item.setChecked(newState);
+						DBImage.db.setImagesEnabled(sel, newState);
+						for (DBImage img : sel) {
+							img.enabled = newState;
+						}
+						adapter.notifyDataSetChanged();
+						String action = newState ? "Enabled" : "Disabled";
+						DBLog.db.addLog(DBLog.LEVELS.DEBUG, action + " " + sel.length + " images");
 					}
 					return true;
 				}

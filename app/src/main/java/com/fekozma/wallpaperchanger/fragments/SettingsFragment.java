@@ -215,6 +215,15 @@ public class SettingsFragment extends Fragment {
 			}
 		});
 
+		binding.settingsHideImagesSwitch.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.KEYS.HIDE_IMAGE_THUMBNAILS));
+		binding.settingsHideImagesSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+			@Override
+			public void onCheckedChanged(@NonNull CompoundButton compoundButton, boolean isChecked) {
+				DBLog.db.addLog(DBLog.LEVELS.DEBUG, "Setting hide image thumbnails to " + isChecked);
+				SharedPreferencesUtil.setBoolean(SharedPreferencesUtil.KEYS.HIDE_IMAGE_THUMBNAILS, isChecked);
+			}
+		});
+
 		String updateFrequencySelection = SharedPreferencesUtil.getString(SharedPreferencesUtil.KEYS.UPDATE_FREQUENCY);
 		String[] updateFrequencyAlternatives = getResources().getStringArray(R.array.update_frequency);
 		for (int i = 0; i < updateFrequencyAlternatives.length; i++) {

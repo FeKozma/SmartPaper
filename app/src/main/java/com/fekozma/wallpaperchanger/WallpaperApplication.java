@@ -5,8 +5,10 @@ import android.app.Application;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.work.*;
 
+import com.fekozma.wallpaperchanger.database.DBImage;
 import com.fekozma.wallpaperchanger.database.DBLog;
 import com.fekozma.wallpaperchanger.database.DBManager;
+import com.fekozma.wallpaperchanger.database.DBSystemSettings;
 import com.fekozma.wallpaperchanger.jobs.CleanLogsJob;
 import com.fekozma.wallpaperchanger.jobs.HolidayJob;
 import com.fekozma.wallpaperchanger.jobs.RandomImageJob;
@@ -34,6 +36,9 @@ public class WallpaperApplication extends Application {
 		DBManager dbManager = new DBManager();
 		dbManager.checkAndUpgradeIfNeeded();
 		DBLog.db.addLog(DBLog.LEVELS.DEBUG, "---- Application started ----");
+		
+		// Run tag migration if needed (only once)
+		runTagMigrationIfNeeded();
 		
 		new MainActivity();
 
@@ -89,5 +94,33 @@ public class WallpaperApplication extends Application {
 			throw new RuntimeException("Cant parse update frequency -> " + intervalTime);
 		}
 		setWallpaperJob(intervalMinutes);
+	}
+
+	/**
+	 * Runs the tag migration from visible names to internal names if it hasn't been done yet.
+	 * This is needed for databases imported from v4 that used visible tag names.
+	 */
+	private void runTagMigrationIfNeeded() {
+		final String MIGRATION_KEY = "tag_format_migration_completed";
+		
+		// Check if migration has already been completed
+		String migrationStatus = DBSystemSettings.db.getStringValue(MIGRATION_KEY);
+		
+		if (migrationStatus == null || !migrationStatus.equals("true")) {
+			DBLog.db.addLog(DBLog.LEVELS.INFO, "Starting tag format migration...");
+			
+			// Run migration in background thread to avoid blocking app startup
+			new Thread(() -> {
+				try {
+					DBImage.db.migrateLegacyTags();
+					
+					// Mark migration as completed
+					DBSystemSettings.db.setSystemSetting(MIGRATION_KEY, "true");
+					DBLog.db.addLog(DBLog.LEVELS.INFO, "Tag format migration completed successfully");
+				} catch (Exception e) {
+					DBLog.db.addLog(DBLog.LEVELS.ERROR, "Tag format migration failed: " + e.getMessage(), e);
+				}
+			}).start();
+		}
 	}
 }
