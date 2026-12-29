@@ -15,6 +15,7 @@ import androidx.viewpager2.widget.ViewPager2;
 
 import com.fekozma.wallpaperchanger.R;
 import com.fekozma.wallpaperchanger.database.DBImage;
+import com.fekozma.wallpaperchanger.database.DBLocations;
 import com.fekozma.wallpaperchanger.database.ImageCategories;
 import com.fekozma.wallpaperchanger.jobs.conditions.ConditionalImagesAndTags;
 import com.fekozma.wallpaperchanger.util.ContextUtil;
@@ -129,18 +130,87 @@ public class TagsListAdapter extends RecyclerView.Adapter<TagsListHolder> {
 
 	private void setTags() {
 		tags = new ArrayList<>();
+		
+		// Collect all unique tags from all images
+		List<String> allTagsOnImages = new ArrayList<>();
+		for (DBImage image : images) {
+			for (String tag : image.tags) {
+				if (!allTagsOnImages.contains(tag)) {
+					allTagsOnImages.add(tag);
+				}
+			}
+		}
+		
+		// DEBUG: Log the tags we found
+		android.util.Log.d("TagsListAdapter", "Found " + allTagsOnImages.size() + " unique tags: " + allTagsOnImages);
+		
+		// For each tag, determine its category and display it
+		for (String tagInternalName : allTagsOnImages) {
+			ImageCategories category = findCategoryForTag(tagInternalName);
+			if (category != null) {
+				String displayName = ImageCategories.getTagDisplayName(category, tagInternalName);
+				this.tags.add(new TagItem(displayName, category.getColor()));
+			} else {
+				// DEBUG: Log tags that don't match any category
+				android.util.Log.w("TagsListAdapter", "Tag '" + tagInternalName + "' doesn't match any category, displaying as-is");
+				// Display the tag anyway with a default color
+				this.tags.add(new TagItem(tagInternalName, com.fekozma.wallpaperchanger.R.color.weekday));
+			}
+		}
+		
+		// Add location tags for each image
+		for (DBImage image : images) {
+			List<DBLocations> locations = DBLocations.db.getLocationByImageName(image.image);
+			for (DBLocations location : locations) {
+				if (location.address != null && !location.address.isEmpty()) {
+					// Check if we already added this location
+					boolean alreadyAdded = false;
+					for (TagItem existingTag : this.tags) {
+						if (existingTag.tag.equals(location.address)) {
+							alreadyAdded = true;
+							break;
+						}
+					}
+					if (!alreadyAdded) {
+						this.tags.add(new TagItem(location.address, ImageCategories.LOCATION.getColor()));
+					}
+				}
+			}
+		}
+		
+		// DEBUG: Log final tag count
+		android.util.Log.d("TagsListAdapter", "Displaying " + this.tags.size() + " total tags");
+	}
+	
+	private ImageCategories findCategoryForTag(String tagInternalName) {
 		for (ImageCategories category : ImageCategories.values()) {
 			if (category.getCondition() instanceof ConditionalImagesAndTags) {
 				ConditionalImagesAndTags conditionalImagesAndTags = (ConditionalImagesAndTags) category.getCondition();
-				conditionalImagesAndTags.getTags(Arrays.asList(images)).forEach(tag -> {
-					this.tags.add(new TagItem(tag, category.getColor()));
-				});
+				if (conditionalImagesAndTags.getTags(Arrays.asList(images)).contains(tagInternalName)) {
+					return category;
+				}
 			} else {
-				ImageCategories.getCommonSelections(category, this.images).forEach(tag -> {
-					this.tags.add(new TagItem(tag.getVissibleName(), category.getColor()));
-				});
+				// Check if tag is in this category's tag list (by internal name)
+				List<String> categoryTags = category.getTagsInternalName();
+				if (categoryTags.contains(tagInternalName)) {
+					return category;
+				}
+				
+				// Also check by visible name (for legacy/imported databases)
+				List<String> categoryVisibleNames = category.getTagsPresentationName();
+				if (categoryVisibleNames.contains(tagInternalName)) {
+					return category;
+				}
+				
+				// Also check case-insensitive match on visible names
+				for (int i = 0; i < categoryVisibleNames.size(); i++) {
+					if (categoryVisibleNames.get(i).equalsIgnoreCase(tagInternalName)) {
+						return category;
+					}
+				}
 			}
 		}
+		return null;
 	}
 
 	private class TagItem {

@@ -18,20 +18,31 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.fekozma.wallpaperchanger.R;
+import com.fekozma.wallpaperchanger.WallpaperApplication;
 import com.fekozma.wallpaperchanger.database.DBLog;
+import com.fekozma.wallpaperchanger.database.DBTimes;
 import com.fekozma.wallpaperchanger.database.ImageCategories;
 import com.fekozma.wallpaperchanger.databinding.SettingsBinding;
+import com.fekozma.wallpaperchanger.dialogs.AddTimeLabelDialog;
+import com.fekozma.wallpaperchanger.dialogs.TimeRangePickerDialog;
 import com.fekozma.wallpaperchanger.lists.job_category_order.CategoryAdapter;
+import com.fekozma.wallpaperchanger.lists.time_labels.TimeLabelAdapter;
+import com.fekozma.wallpaperchanger.models.TimeLabel;
+import com.fekozma.wallpaperchanger.util.FirebaseLogUtil;
 import com.fekozma.wallpaperchanger.util.GestureUtil;
 import com.fekozma.wallpaperchanger.util.LocationUtil;
 import com.fekozma.wallpaperchanger.util.SharedPreferencesUtil;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
 
 public class SettingsFragment extends Fragment {
 
 	private SettingsBinding binding;
+	private TimeLabelAdapter timeLabelAdapter;
+	private List<TimeLabel> timeLabels;
 
 	@Override
 	public View onCreateView(
@@ -39,6 +50,7 @@ public class SettingsFragment extends Fragment {
 		Bundle savedInstanceState
 	) {
 
+		FirebaseLogUtil.logScreenEvent(this.getClass());
 		binding = SettingsBinding.inflate(inflater, container, false);
 		DBLog.db.addLog(DBLog.LEVELS.DEBUG, "-> Settings");
 		return binding.getRoot();
@@ -48,7 +60,152 @@ public class SettingsFragment extends Fragment {
 	public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
 
-		// General
+		setGeneralSettings();
+		setTimeSettingS();
+		setWeatherSettings();
+		setLocationSettings();
+		setTagGroupsSettings();
+	}
+
+	private void setTimeSettingS() {
+		// Load time labels from SharedPreferences or create defaults
+		timeLabels = loadTimeLabels();
+		
+		// Setup RecyclerView
+		timeLabelAdapter = new TimeLabelAdapter(timeLabels, new TimeLabelAdapter.OnTimeLabelClickListener() {
+			@Override
+			public void onEditClick(TimeLabel timeLabel, int position) {
+				if (timeLabel.isPermanent()) {
+					// For permanent labels, just edit time range
+					showTimeRangePickerDialog(
+						"Edit " + timeLabel.getName(),
+						timeLabel.getStartHour(),
+						timeLabel.getStartMinute(),
+						timeLabel.getEndHour(),
+						timeLabel.getEndMinute(),
+						(startHour, startMinute, endHour, endMinute) -> {
+							timeLabel.setStartHour(startHour);
+							timeLabel.setStartMinute(startMinute);
+							timeLabel.setEndHour(endHour);
+							timeLabel.setEndMinute(endMinute);
+							timeLabelAdapter.updateItem(position, timeLabel);
+							saveTimeLabels();
+							DBLog.db.addLog(DBLog.LEVELS.DEBUG, "Updated time label: " + timeLabel.getName());
+						}
+					);
+				} else {
+					// For custom labels, allow editing name and time range
+					AddTimeLabelDialog.show(getContext(), timeLabel, (name, startHour, startMinute, endHour, endMinute) -> {
+						// Check for duplicate names (excluding current label)
+						if (isNameDuplicate(name, timeLabel.getId())) {
+							showDuplicateNameError(name);
+							return;
+						}
+						
+						timeLabel.setName(name);
+						timeLabel.setStartHour(startHour);
+						timeLabel.setStartMinute(startMinute);
+						timeLabel.setEndHour(endHour);
+						timeLabel.setEndMinute(endMinute);
+						timeLabelAdapter.updateItem(position, timeLabel);
+						saveTimeLabels();
+						DBLog.db.addLog(DBLog.LEVELS.DEBUG, "Updated custom time label: " + name);
+					});
+				}
+			}
+
+			@Override
+			public void onDeleteClick(TimeLabel timeLabel, int position) {
+				if (!timeLabel.isPermanent()) {
+					AlertDialog deleteDialog = new AlertDialog.Builder(getContext())
+						.setTitle("Delete Time Label")
+						.setMessage("Are you sure you want to delete '" + timeLabel.getName() + "'?")
+						.setPositiveButton("Delete", (d, which) -> {
+							timeLabelAdapter.removeItem(position);
+							saveTimeLabels();
+							DBLog.db.addLog(DBLog.LEVELS.DEBUG, "Deleted time label: " + timeLabel.getName());
+						})
+						.setNegativeButton("Cancel", null)
+						.create();
+					deleteDialog.getWindow().setBackgroundDrawableResource(R.drawable.dialog_background);
+					deleteDialog.show();
+				}
+			}
+		});
+
+		binding.timeLabelsRecycler.setLayoutManager(new LinearLayoutManager(getContext()) {
+			@Override
+			public boolean canScrollVertically() {
+				return false;
+			}
+		});
+		binding.timeLabelsRecycler.setAdapter(timeLabelAdapter);
+
+		// Add button click listener
+		binding.addTimeLabel.setOnClickListener(v -> {
+			AddTimeLabelDialog.show(getContext(), null, (name, startHour, startMinute, endHour, endMinute) -> {
+				// Check for duplicate names
+				if (isNameDuplicate(name, null)) {
+					showDuplicateNameError(name);
+					return;
+				}
+				
+				TimeLabel newLabel = new TimeLabel(name, startHour, startMinute, endHour, endMinute, false, UUID.randomUUID().toString());
+				timeLabelAdapter.addItem(newLabel);
+				saveTimeLabels();
+				DBLog.db.addLog(DBLog.LEVELS.DEBUG, "Added new time label: " + name);
+			});
+		});
+	}
+
+	private List<TimeLabel> loadTimeLabels() {
+		// Load time labels from database
+		// Default labels are initialized during database creation/upgrade
+		return DBTimes.db.getAllTimeLabels();
+	}
+
+	private void saveTimeLabels() {
+		DBTimes.db.saveAllTimeLabels(timeLabels);
+	}
+	
+	/**
+	 * Check if a name already exists in the current time labels list (case-insensitive)
+	 * @param name The name to check
+	 * @param excludeId ID to exclude from check (for edits), can be null
+	 * @return true if duplicate found, false otherwise
+	 */
+	private boolean isNameDuplicate(String name, String excludeId) {
+		for (TimeLabel label : timeLabels) {
+			if (excludeId != null && label.getId().equals(excludeId)) {
+				continue; // Skip the current label being edited
+			}
+			if (label.getName().equalsIgnoreCase(name)) {
+				return true;
+			}
+		}
+		return false;
+	}
+	
+	/**
+	 * Show an error dialog when a duplicate name is detected
+	 */
+	private void showDuplicateNameError(String name) {
+		AlertDialog errorDialog = new AlertDialog.Builder(getContext())
+			.setTitle("Duplicate Name")
+			.setMessage("A time label with the name '" + name + "' already exists. Please choose a different name.")
+			.setPositiveButton(android.R.string.ok, null)
+			.create();
+		errorDialog.getWindow().setBackgroundDrawableResource(R.drawable.dialog_background);
+		errorDialog.show();
+	}
+
+	private void showTimeRangePickerDialog(String title, int startHour, int startMinute, int endHour, int endMinute, TimeRangePickerDialog.OnTimeRangeSelectedListener listener) {
+		TimeRangePickerDialog dialog = new TimeRangePickerDialog(getContext(), title, startHour, startMinute, endHour, endMinute);
+		dialog.setOnTimeRangeSelectedListener(listener);
+		dialog.show();
+	}
+
+	private void setGeneralSettings() {
 		binding.settingsLockscreenSwitch.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.KEYS.ONLY_LOCKSCREEN));
 		binding.settingsLockscreenSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
 			@Override
@@ -58,11 +215,37 @@ public class SettingsFragment extends Fragment {
 			}
 		});
 
-		setWeatherSettings();
-		setLocationSettings();
-		setTagGroupsSettings();
+		binding.settingsHideImagesSwitch.setChecked(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.KEYS.HIDE_IMAGE_THUMBNAILS));
+		binding.settingsHideImagesSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+			@Override
+			public void onCheckedChanged(@NonNull CompoundButton compoundButton, boolean isChecked) {
+				DBLog.db.addLog(DBLog.LEVELS.DEBUG, "Setting hide image thumbnails to " + isChecked);
+				SharedPreferencesUtil.setBoolean(SharedPreferencesUtil.KEYS.HIDE_IMAGE_THUMBNAILS, isChecked);
+			}
+		});
 
+		String updateFrequencySelection = SharedPreferencesUtil.getString(SharedPreferencesUtil.KEYS.UPDATE_FREQUENCY);
+		String[] updateFrequencyAlternatives = getResources().getStringArray(R.array.update_frequency);
+		for (int i = 0; i < updateFrequencyAlternatives.length; i++) {
+			if (updateFrequencyAlternatives[i].equals(updateFrequencySelection)) {
+				binding.updateFrequency.setSelection(i);
+				break;
+			}
+		}
+		binding.updateFrequency.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+			@Override
+			public void onItemSelected(AdapterView<?> adapterView, View view, int i, long l) {
+				String selection = getResources().getStringArray(R.array.update_frequency)[i];
+				SharedPreferencesUtil.setString(SharedPreferencesUtil.KEYS.UPDATE_FREQUENCY, selection);
 
+				WallpaperApplication.updateWallpaperJob(selection);
+
+			}
+
+			@Override
+			public void onNothingSelected(AdapterView<?> adapterView) {
+			}
+		});
 	}
 
 	private void setTagGroupsSettings() {

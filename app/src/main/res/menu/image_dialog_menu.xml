@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
+        android:id="@+id/menu_reframe_image"
+        android:title="Reframe image" />
+    <item
+        android:id="@+id/menu_toggle_enabled_single"
+        android:title="Enabled"
+        android:checkable="true"
+        android:checked="true" />
+    <item
         android:id="@+id/menu_remove_image"
-        android:title="Delete image" />
+        android:title="Remove image" />
     <item
         android:id="@+id/menu_remove_tags"
-        android:title="Delete tags" />
+        android:title="Remove tags" />
 </menu>

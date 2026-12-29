@@ -5,6 +5,7 @@ import android.location.Location;
 
 import androidx.annotation.NonNull;
 import androidx.concurrent.futures.CallbackToFutureAdapter;
+import androidx.work.Data;
 import androidx.work.ListenableWorker;
 import androidx.work.WorkerParameters;
 
@@ -16,11 +17,12 @@ import com.fekozma.wallpaperchanger.util.ImageUtil;
 import com.fekozma.wallpaperchanger.util.LocationUtil;
 import com.fekozma.wallpaperchanger.util.WallpaperUtil;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.google.firebase.crashlytics.FirebaseCrashlytics;
 
 import java.io.File;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -30,8 +32,10 @@ import java.util.stream.Stream;
 
 public class RandomImageJob extends ListenableWorker {
 
+	private static Executor executor = Executors.newSingleThreadExecutor();
+	public static final String RES_IMAGE = "image";
+
 	private static final String TAG = RandomImageJob.class.getSimpleName();
-	private static final Executor executor = Executors.newSingleThreadExecutor();
 
 	public RandomImageJob(@NonNull Context context, @NonNull WorkerParameters workerParams) {
 		super(context, workerParams);
@@ -58,13 +62,14 @@ public class RandomImageJob extends ListenableWorker {
 					categories.sort(Comparator.comparingInt(ImageCategories::getStartingPos));
 					if (categories.stream().anyMatch(ImageCategories::needsGps)) {
 						LocationUtil.getCurrentLocation((location) -> {
-							continueWork(categories, DBImage.db.getImages(), location, completer);
+							continueWork(categories, DBImage.db.getEnabledImages(), location, completer);
 						});
 					} else {
-						continueWork(categories, DBImage.db.getImages(), null, completer);
+						continueWork(categories, DBImage.db.getEnabledImages(), null, completer);
 					}
 
 				} catch (Exception e) {
+					FirebaseCrashlytics.getInstance().recordException(e);
 					DBLog.db.addLog(DBLog.LEVELS.ERROR, "Setting background image work failed with error: " + e.getMessage(), e);
 					completer.set(Result.retry());
 				}
@@ -101,13 +106,16 @@ public class RandomImageJob extends ListenableWorker {
 				@Override
 				public void onImagesLoaded(List<DBImage> images) {
 					DBLog.db.addLog(DBLog.LEVELS.DEBUG, "Running work " + categories.get(0).name() + ", nr images after: " + images.size());
-					WallpaperUtil.setWallpaperFromFile2(getRandomFile(images));
+					File randomImage = getRandomFile(images);
+					WallpaperUtil.setWallpaperFromFile(randomImage);
 					DBLog.db.addLog(DBLog.LEVELS.DEBUG, "Setting background image work completed");
-					completer.set(Result.success());
+					if (randomImage != null) {
+						completer.set(Result.success(new Data(Map.of(RES_IMAGE, randomImage.getName()))));
+					} else {
+						DBLog.db.addLog(DBLog.LEVELS.ERROR, "images null");
+					}
 				}
 			});
 		}
-
-
 	}
 }

@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -32,15 +33,24 @@ import androidx.navigation.NavDestination;
 import androidx.navigation.Navigation;
 import androidx.navigation.ui.AppBarConfiguration;
 import androidx.navigation.ui.NavigationUI;
+import androidx.work.OneTimeWorkRequest;
 import androidx.work.WorkInfo;
 import androidx.work.WorkManager;
 
+import com.fekozma.wallpaperchanger.database.DBImage;
+import com.bumptech.glide.Glide;
 import com.fekozma.wallpaperchanger.database.DBLog;
 import com.fekozma.wallpaperchanger.databinding.MainActivityBinding;
-import com.fekozma.wallpaperchanger.util.ContextUtil;
-import com.fekozma.wallpaperchanger.util.LocationUtil;
-import com.fekozma.wallpaperchanger.util.SharedPreferencesUtil;
-import com.fekozma.wallpaperchanger.util.ZipUtil;
+import com.fekozma.wallpaperchanger.databinding.SnackbarWithImageBinding;
+import com.fekozma.wallpaperchanger.jobs.RandomImageJob;
+import com.fekozma.wallpaperchanger.util.*;
+import com.google.firebase.analytics.FirebaseAnalytics;
+import com.google.android.material.snackbar.Snackbar;
+
+import android.view.*;
+import android.widget.Toast;
+
+import java.io.File;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -52,6 +62,7 @@ public class MainActivity extends AppCompatActivity {
 	private AppBarConfiguration appBarConfiguration;
 	private MainActivityBinding binding;
 	private ActivityResultLauncher<Intent> importZipLauncher;
+	private FirebaseAnalytics mFirebaseAnalytics;
 
 	public static void forceNavbar() {
 		forceNavbar = true;
@@ -80,6 +91,9 @@ public class MainActivity extends AppCompatActivity {
 	protected void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
 
+		FirebaseLogUtil.init(this);
+		FirebaseLogUtil.logScreenEvent(MainActivity.class);
+
 		checkBatteryOptimization();
 		checkGpsPermissions();
 
@@ -100,11 +114,6 @@ public class MainActivity extends AppCompatActivity {
 					DBLog.db.addLog(DBLog.LEVELS.DEBUG, "Background worker state: " + workInfo.getState());
 				}
 			});
-
-		/*Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-		Uri uri = Uri.fromParts("package", getPackageName(), null);
-		intent.setData(uri);
-		startActivity(intent);*/
 
 		binding = MainActivityBinding.inflate(getLayoutInflater());
 		setContentView(binding.getRoot());
@@ -153,6 +162,10 @@ public class MainActivity extends AppCompatActivity {
 
 		binding.appBarLayout.addOnOffsetChangedListener((appBarLayout, verticalOffset) -> {
 			int totalScrollRange = appBarLayout.getTotalScrollRange();
+
+			if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+				return;
+			}
 
 			//verticalOffset
 			if (forceNavbar || verticalOffset == 0) {
@@ -209,18 +222,14 @@ public class MainActivity extends AppCompatActivity {
 		// Get the current destination
 		NavDestination destination = navController.getCurrentDestination();
 
-		if (destination != null && destination.getId() == R.id.action_settings) {
-			// Hide the Settings menu item when we are *already* in Settings
-			menu.findItem(R.id.action_settings).setEnabled(false);
-		} else {
-			// Show it otherwise
-			menu.findItem(R.id.action_settings).setEnabled(true);
-		}
+		// Hide the Settings menu item when we are *already* in Settings
+		// Show it otherwise
+		menu.findItem(R.id.action_settings).setEnabled(destination == null || destination.getId() != R.id.action_settings);
 
-		if (destination != null && destination.getId() == R.id.action_log) {
-			menu.findItem(R.id.action_log).setEnabled(false);
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+			menu.findItem(R.id.action_log).setVisible(false);
 		} else {
-			menu.findItem(R.id.action_log).setEnabled(true);
+			menu.findItem(R.id.action_log).setEnabled(destination == null || destination.getId() != R.id.action_log);
 		}
 
 		return true;
@@ -241,18 +250,20 @@ public class MainActivity extends AppCompatActivity {
 			ZipUtil.exportAppDataAndShare(this);
 		} else if (id == R.id.action_import) {
 
-			android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this).setTitle("Warning!").setMessage("Importing an existing dataset will remove all local data. Do you want to continue anyway?").setPositiveButton(android.R.string.ok, (d, v) -> {
-				Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-				intent.setType("*/*");
+			if (DBImage.db.getImagesCount() > 0) {
+				android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+					.setTitle("Warning!")
+					.setMessage("Importing an existing dataset will remove all local data. Do you want to continue anyway?")
+					.setPositiveButton(android.R.string.ok, (d, v) -> {
+						importZip();
+					}).setNegativeButton(android.R.string.cancel, (d, v) -> {})
+					.create();
+				dialog.getWindow().setBackgroundDrawableResource(R.drawable.dialog_background);
 
-				intent.addCategory(Intent.CATEGORY_OPENABLE);
-				importZipLauncher.launch(intent);
-
-			}).setNegativeButton(android.R.string.cancel, (d, v) -> {
-			}).create();
-			dialog.getWindow().setBackgroundDrawableResource(R.drawable.dialog_background);
-
-			dialog.show();
+				dialog.show();
+			} else {
+				importZip();
+			}
 
 		} else if (id == R.id.action_log) {
 			NavController navcontroller = Navigation.findNavController(this, R.id.nav_host_fragment_content_main);
@@ -260,9 +271,63 @@ public class MainActivity extends AppCompatActivity {
 			navcontroller.navigate(R.id.action_to_logFragment);
 
 			return true;
+		} else if (id == R.id.action_reload) {
+			OneTimeWorkRequest request =
+				new OneTimeWorkRequest.Builder(RandomImageJob.class)
+					.build();
+
+			WorkManager workmanager = WorkManager.getInstance(this);
+			workmanager.enqueue(request);
+
+			workmanager.getWorkInfoByIdLiveData(request.getId()).observe(this, workInfo -> {
+				if (workInfo.getState().isFinished()) {
+					showSnackbar(workInfo.getOutputData().getString(RandomImageJob.RES_IMAGE));
+				} else {
+					showSnackbar(null);
+				}
+			});
 		}
 
 		return super.onOptionsItemSelected(item);
+	}
+
+	private void showSnackbar(String image) {
+		if (isFinishing() || isDestroyed()) {
+			return;
+		}
+
+		View parentView = this.findViewById(android.R.id.content);
+		// Create Snackbar without text (we'll use custom layout)
+		Snackbar snackbar = Snackbar.make(this.findViewById(android.R.id.content), "", Snackbar.LENGTH_SHORT);
+
+		Snackbar.SnackbarLayout snackbarLayout = (Snackbar.SnackbarLayout) snackbar.getView();
+		snackbarLayout.setBackgroundColor(Color.TRANSPARENT);
+
+
+		// Inflate using ViewBinding
+		LayoutInflater inflater = LayoutInflater.from(parentView.getContext());
+		SnackbarWithImageBinding binding = SnackbarWithImageBinding.inflate(inflater);
+
+		// Set up content
+		if (image != null) {
+			File imageFile = new File(this.getFilesDir() + "/wallpapers", image);
+			binding.snackbarText.setText("Background image changed");
+			Glide.with(ContextUtil.getContext())
+				.load(imageFile)
+				.centerCrop()
+				.into(binding.snackbarIcon);
+			binding.progressbar.setVisibility(View.GONE);
+			binding.snackbarIcon.setVisibility(View.VISIBLE);
+		} else {
+			binding.snackbarText.setText("loading ...");
+			binding.progressbar.setVisibility(View.VISIBLE);
+			binding.snackbarIcon.setVisibility(View.GONE);
+		}
+
+		// Add custom view
+		snackbarLayout.addView(binding.getRoot(), 0);
+
+		snackbar.show();
 	}
 
 	@Override
@@ -279,7 +344,7 @@ public class MainActivity extends AppCompatActivity {
 
 		if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
 			AlertDialog dialog = new AlertDialog.Builder(this).setTitle("GPS Permission")
-				.setMessage("This app uses position data to retrieve weather information. It is either through your phone's tracker GPS (if permission is granted) or from a selected location.\\n\\nYou can change your preference later in Settings.")
+				.setMessage("This app uses position data to retrieve weather information. It is either through your phone's tracker GPS (if permission is granted) or from a selected location.\n\nYou can change your preference later in Settings.")
 				.setPositiveButton("Grant GPS permission", (d, i) -> {
 					ActivityCompat.requestPermissions(
 						this,
@@ -294,7 +359,7 @@ public class MainActivity extends AppCompatActivity {
 
 						AlertDialog dialog2 = new AlertDialog.Builder(this)
 							.setTitle("Background location required")
-							.setMessage("To keep providing features even when the app isn't visible, we need permission to access your location in the background.")
+							.setMessage("To keep providing features even when the app isn't visible, we need permission to access your location in the background. \n\nPlease select \"Always allow\" positioning in settings")
 							.setPositiveButton("Open Settings", (d1, which) -> {
 								Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
 								Uri uri = Uri.fromParts("package", getPackageName(), null);
@@ -345,6 +410,14 @@ public class MainActivity extends AppCompatActivity {
 
 			dialog.show();
 		}
+	}
+
+	private void importZip() {
+		Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+		intent.setType("*/*");
+
+		intent.addCategory(Intent.CATEGORY_OPENABLE);
+		importZipLauncher.launch(intent);
 	}
 
 	public interface SystemBarListener {
