@@ -20,8 +20,8 @@ android {
         applicationId "com.fekozma.wallpaperchanger"
         minSdk 24
         targetSdk 37
-        versionCode 5
-        versionName "1.0.4"
+        versionCode 7
+        versionName "1.0.6"
         buildConfigField "String", "OPENWEATHER_API_KEY", "\"${apiKey}\""
 
 
@@ -38,7 +38,8 @@ android {
             buildConfigField "boolean", "IS_DEBUG_BUILD", "true"
         }
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.debug
         }

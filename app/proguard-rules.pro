@@ -19,3 +19,25 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Keep line numbers for readable Crashlytics stack traces, but hide source file names.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
+# Retrofit/Gson models (nested classes under the api package) need their field
+# names and structure kept so Gson's reflection-based (de)serialization works.
+-keep class com.fekozma.wallpaperchanger.api.** { *; }
+
+# WorkManager instantiates Workers by class name via reflection.
+-keep class com.fekozma.wallpaperchanger.jobs.** extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
+# Custom views referenced only from XML layouts need their inflation constructor kept.
+-keep class com.fekozma.wallpaperchanger.views.** {
+    public <init>(android.content.Context, android.util.AttributeSet);
+}
+
+# Navigation Component resolves custom Parcelable argType classes (e.g. DBImage[] in
+# nav_graph.xml) via Class.forName at runtime.
+-keep class com.fekozma.wallpaperchanger.database.DBImage { *; }
