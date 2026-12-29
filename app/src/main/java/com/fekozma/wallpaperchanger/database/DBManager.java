@@ -50,20 +50,47 @@ public class DBManager extends SQLiteOpenHelper {
 		}
 		if (oldVersion < 5) {
 			// Upgrade from version 4 to 5 - Add reframing columns
-			db.execSQL("ALTER TABLE " + TABLES.IMAGES.name + " ADD COLUMN " + DBImage.COL_FRAME_OFFSET_X + " REAL DEFAULT 0.0");
-			db.execSQL("ALTER TABLE " + TABLES.IMAGES.name + " ADD COLUMN " + DBImage.COL_FRAME_OFFSET_Y + " REAL DEFAULT 0.0");
-			db.execSQL("ALTER TABLE " + TABLES.IMAGES.name + " ADD COLUMN " + DBImage.COL_FRAME_SCALE + " REAL DEFAULT 1.0");
+			addColumnIfMissing(db, TABLES.IMAGES.name, DBImage.COL_FRAME_OFFSET_X, "REAL DEFAULT 0.0");
+			addColumnIfMissing(db, TABLES.IMAGES.name, DBImage.COL_FRAME_OFFSET_Y, "REAL DEFAULT 0.0");
+			addColumnIfMissing(db, TABLES.IMAGES.name, DBImage.COL_FRAME_SCALE, "REAL DEFAULT 1.0");
 		}
 		if (oldVersion < 6) {
 			// Upgrade from version 5 to 6 - Add enabled/disabled column
-			db.execSQL("ALTER TABLE " + TABLES.IMAGES.name + " ADD COLUMN " + DBImage.COL_ENABLED + " INTEGER DEFAULT 1");
+			addColumnIfMissing(db, TABLES.IMAGES.name, DBImage.COL_ENABLED, "INTEGER DEFAULT 1");
 		}
 	}
 
 	private void createTable(SQLiteDatabase db, TABLES table) {
-		String start = "CREATE TABLE " + table.name + " (";
+		String start = "CREATE TABLE IF NOT EXISTS " + table.name + " (";
 		String end = ");";
 		db.execSQL(table.columns.entrySet().stream().map(entry -> entry.getKey() + " " + entry.getValue()).collect(Collectors.joining(",", start, end)));
+	}
+
+	/**
+	 * onCreate() always creates tables with the full current schema regardless of
+	 * DATABASE_VERSION, so a device that already has this column (e.g. created by onCreate
+	 * before an incremental onUpgrade step runs) must not be ALTERed again.
+	 */
+	private void addColumnIfMissing(SQLiteDatabase db, String table, String column, String definition) {
+		if (!tableExists(db, table) || columnExists(db, table, column)) {
+			return;
+		}
+		db.execSQL("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+	}
+
+	private boolean columnExists(SQLiteDatabase db, String table, String column) {
+		Cursor cursor = db.rawQuery("PRAGMA table_info(" + table + ")", null);
+		try {
+			int nameIndex = cursor.getColumnIndex("name");
+			while (cursor.moveToNext()) {
+				if (cursor.getString(nameIndex).equalsIgnoreCase(column)) {
+					return true;
+				}
+			}
+			return false;
+		} finally {
+			cursor.close();
+		}
 	}
 
 	public void onDowngrade(SQLiteDatabase db, int oldVersion, int newVersion) {
